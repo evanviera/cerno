@@ -27,12 +27,14 @@ mkdirSync(bin, { recursive: true });
 const work = mkdtempSync(join(tmpdir(), "cerno-ffmpeg-"));
 try {
   if (triple.includes("apple-darwin")) {
-    execFileSync("sh", [join(root, "scripts", "build-ffmpeg-mac.sh"), work], { stdio: "inherit" });
+    execFileSync("bash", [join(root, "scripts", "build-ffmpeg-mac.sh"), work], { stdio: "inherit" });
   } else if (triple.includes("windows")) {
     const zip = join(work, "ffmpeg.zip");
     const url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-lgpl-7.1.zip";
     execFileSync("curl", ["-fsSL", "-o", zip, url], { stdio: "inherit" });
-    execFileSync("tar", ["-xf", zip, "-C", work], { stdio: "inherit" });
+    // Windows' own bsdtar reads zip files; Git's GNU tar (often first on the PATH) doesn't.
+    const tar = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+    execFileSync(existsSync(tar) ? tar : "tar", ["-xf", zip, "-C", work], { stdio: "inherit" });
     const dir = readdirSync(work).find((d) => d.startsWith("ffmpeg-"));
     for (const n of ["ffmpeg", "ffprobe"]) copyFileSync(join(work, dir, "bin", `${n}.exe`), join(work, `${n}.exe`));
   } else {
