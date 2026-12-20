@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dist-viewer/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/
+public/demo/
+.DS_Store
+*.log
+test-results/
+playwright-report/
+.wrangler/
+.service-data/

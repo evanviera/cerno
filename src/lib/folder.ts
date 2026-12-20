@@ -1,0 +1,88 @@
+import { bytesToHex, randomBytes } from "@noble/hashes/utils.js";
+
+// Where Cerno keeps things inside a review folder. A visible folder, not a
+// dot-folder: some Drive setups sync dot-folders badly (Atrium learned this).
+// Each computer writes only its own notes and people files; project.json is
+// written once by the first computer and then only read.
+
+export const DATA_DIR = "cerno-data";
+export const FORMAT_VERSION = 1;
+
+export const paths = {
+  project: `${DATA_DIR}/project.json`,
+  agents: `${DATA_DIR}/AGENTS.md`,
+  media: (id: string, file: string) => `${DATA_DIR}/media/${id}/${file}`,
+  notes: (device: string) => `${DATA_DIR}/notes/${device.slice(0, 16)}.jsonl`,
+  clientNotes: (share: string) => `${DATA_DIR}/notes/client-${share}.jsonl`
+};
+
+export const PROXY_FILES = { review: "review.mp4", scrub: "scrub.mp4", poster: "poster.jpg", strip: "strip.jpg", still: "still.jpg", meta: "meta.json" } as const;
+
+export interface ProjectFile {
+  format: number;
+  /** Stable id: links (cerno://) and the Forme pairing card use it. */
+  id: string;
+  name: string;
+  /** Key for the project's live room. Anyone with the folder can join a session. */
+  live: string;
+  createdAt: number;
+}
+
+export function newProject(name: string): ProjectFile {
+  return { format: FORMAT_VERSION, id: `project_${bytesToHex(randomBytes(8))}`, name, live: bytesToHex(randomBytes(32)), createdAt: Date.now() };
+}
+
+export function parseProject(text: string | null): ProjectFile | null {
+  if (!text) return null;
+  try {
+    const p = JSON.parse(text) as ProjectFile;
+    if (typeof p.id !== "string" || !/^[0-9a-f]{64}$/.test(p.live)) return null;
+    return p;
+  } catch {
+    return null;
+  }
+}
+
+export function folderName(path: string): string {
+  return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
+}
+
+export const AGENTS_MD = `# cerno-data: notes for AI agents
+
+This folder belongs to Cerno, a review app for shots and versions (Forme suite).
+The media next to it (movies, stills, image sequences) is the team's own and is
+never modified. Format version ${FORMAT_VERSION}.
+
+## Layout
+
+- \`project.json\`: { format, id, name, live, createdAt }. Written once. \`live\` is a secret key for live sessions; don't copy it anywhere.
+- \`media/<id>/\`: review proxies made by the computer that added the file.
+  \`<id>\` is a content id: 16 hex chars of xxh3 over the file size, the first MiB and the last MiB
+  (sequences: over the frame count and the first and last frames). Renamed or moved files keep it.
+  - \`meta.json\`: { format, id, kind, frames, fps: [num, den], width, height, timecode?, hasAudio, codec, source, encoder, app, madeAt }
+  - \`review.mp4\`: H.264, up to 1920 px wide, source frame rate, GOP 12, no B-frames, AAC audio.
+  - \`scrub.mp4\`: 640 px wide, every frame a keyframe, no audio.
+  - \`poster.jpg\`, \`strip.jpg\` (20 frames side by side), \`still.jpg\` for stills.
+  - \`claim-<device>.json\`: { device, name, at } while a computer is making the proxy (stale after 3 minutes).
+- \`notes/<device>.jsonl\`: one computer's events, one JSON object per line, append only.
+  Only that computer writes it. \`notes/client-<share>.jsonl\`: notes from a client link, copied in by the
+  computer that made the link.
+
+## Events
+
+Every line: { v: 1, id, by, name, at, kind, ...fields, sig }.
+\`id\` = first 32 hex of sha256 of JSON.stringify([v, by, name, at, kind, media, frame, frameEnd, text,
+drawing, target, status, list, share, client, email]) with missing fields as null. \`by\` is the author's
+Ed25519 public key (hex) and \`sig\` its signature of the id bytes. Lines that fail are ignored.
+
+Kinds: note { media, frame, frameEnd?, text, drawing? }, reply { target, text }, edit { target, text?, drawing? },
+delete { target }, resolve { target }, reopen { target }, status { media, status: review|changes|approved },
+list { list: { id, name, items: [media ids] } }, unlist { target }, share { share }, unshare { target },
+profile { email? } (name is the event's name).
+
+Frames are 0-based indexes into the proxy (the source's frames, in order). Drawings are strokes
+{ tool: pen|arrow|line|rect|ellipse|text, color, width, points: [[x, y]...], text? } with x and y from 0 to 1
+across the frame and width as a fraction of its height. Only an author's own edit or delete counts.
+
+To add a note as an agent you would need your own key; it's simpler to ask a person to add it in Cerno.
+`;

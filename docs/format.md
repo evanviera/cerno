@@ -1,0 +1,96 @@
+# Cerno formats
+
+Three places hold Cerno's data: the review folder (`cerno-data/`), the review service (sealed client links and live rooms), and the Forme pairing folder on each computer (`docs/forme-pairing.md`). When the folder or event format changes, update `AGENTS_MD` in `src/lib/folder.ts` too and bump `FORMAT_VERSION`.
+
+## The review folder
+
+The AGENTS.md that Cerno writes into every `cerno-data/` folder is the reference for the layout, the events and drawings. Its source is `AGENTS_MD` in `src/lib/folder.ts`. In short:
+
+```
+<review folder>/
+  sh010/sh010_anim_v001.mov      originals, never touched
+  cerno-data/
+    project.json                 { format, id, name, live, createdAt }, written once
+    AGENTS.md
+    media/<id16>/                review.mp4, scrub.mp4, poster.jpg, strip.jpg, still.jpg, meta.json, claim-<device16>.json
+    notes/<pub16>.jsonl          one computer's signed events, append only
+    notes/client-<share16>.jsonl a client link's events, copied in by the computer that made the link
+```
+
+- `meta.json` is written last, so a folder with `meta.json` has a complete set of review copies.
+- A claim is refreshed every 30 seconds while ffmpeg runs and counts as stale after 3 minutes. Another computer takes over only a stale claim, and only for a file it has locally.
+- Rust refuses writes outside `cerno-data/`, refuses to overwrite `project.json`, and appends only to this computer's own notes file.
+
+### Shots and versions
+
+`src/lib/shots.ts` groups files by name. `sh010_anim_v003.mov`, `sh010 anim v3.mp4` and `sh010_anim.v003.mov` are all version 3 of shot `sh010_anim` (in the same folder). Numbered images in one folder (`comp.0001.png` … `comp.0120.png`) make one image sequence; a sequence in a `v003/` folder takes its version from the folder. A file with no version in its name is v1 of its own shot. EXR files are listed, but ffmpeg's color handling for them is basic (no OCIO).
+
+### Content ids
+
+The id is 16 hex characters of xxh3 over the file size, the first MiB and the last MiB. For a sequence it covers the frame count and the first and last frames. Renaming or moving a file keeps its id, so its notes and review copies follow it.
+
+## Client links
+
+A link is `https://review.forme.md/s/<id>#<key>`. `<key>` is 32 random bytes in hex. Browsers never send the `#fragment` to a server.
+
+| Derived from the key | How | Used for |
+|---|---|---|
+| link id | first 16 chars of base64url(sha256("cerno-share:" + key)) | the service's name for the link |
+| content key | HKDF-SHA256(key, salt = password or "", info "cerno-content-v1") | seals the manifest and files |
+| notes key | HKDF-SHA256(key, info "cerno-notes-v1") | seals notes in both directions |
+| live room | first 32 hex of sha256("cerno-live:" + key) | live sessions with the client |
+
+A wrong password gives the wrong content key, so the manifest won't open. The service never checks passwords.
+
+### Sealed files
+
+AES-256-GCM in 1 MiB chunks: `"CRN1"`, an 8-byte random nonce base, a u32 chunk size, a u64 plain length, then each chunk's ciphertext with its 16-byte tag. A chunk's nonce is the base followed by its u32 index. Its additional data is `<name>:<index>:<1 if last else 0>`, so chunks can't be reordered, cut short or swapped between files.
+
+Files are named `manifest` and `<media id>.<file>` (for example `3f9c0a7e12b45d68.review.mp4`). The manifest is JSON:
+
+```json
+{ "format": 1, "title": "sh010, sh020", "from": "Evan", "createdAt": 1766200000000, "downloads": false,
+  "items": [{ "id": "<media id>", "shot": "sh010", "label": "v003", "name": "sh010_anim_v003.mov", "kind": "movie", "meta": { }, "files": ["review.mp4", "scrub.mp4", "poster.jpg", "strip.jpg"] }],
+  "notes": [] }
+```
+
+`notes` holds the team's events on those versions if the sharer chose to include them.
+
+### Notes through a link
+
+Notes are the same signed events as in the folder, sealed with the notes key. A client's browser makes its own key (kept in its localStorage) and may only add `note`, `reply`, `edit`, `delete` and `status` events about the shared media, each marked `client: true` (`clientAllowed` in `src/lib/share.ts`). The computer that made the link:
+
+- pulls new client events every 20 seconds into `notes/client-<share16>.jsonl`, and
+- pushes the team's newer events back with its owner token. If the team's notes weren't included in the link, it pushes only events about the client's own notes (replies, edits, resolves).
+
+## Review service API
+
+Base URL `https://review.forme.md` (`service/`). Everything is JSON except files.
+
+| Request | Who | What |
+|---|---|---|
+| `GET /api/config` | anyone | `{ signIn }`: whether making links needs sign-in |
+| `POST /api/shares` | signed-in device | `{ id, expires, downloads, password, size, att, device, at, sig }` → `{ token }`. `sig` is the device's Ed25519 signature of sha256(`cerno-share:<id>:<expires>:<size>:<at>`). `att` is the Forme account attestation for the device. Up to 4 GB and 31 days. |
+| `PUT /api/shares/<id>/files/<name>?part=<n>` | owner (Bearer token) | a 32 MiB part of a sealed file, in order (the last part may be sent again) |
+| `POST /api/shares/<id>/ready` | owner | finishes the upload; the link opens from now on |
+| `GET /api/shares/<id>` | anyone | `{ id, expires, password, downloads, ready, files: [{ name, size }] }` |
+| `GET /api/shares/<id>/files/<name>` | anyone | the sealed file |
+| `POST /api/shares/<id>/notes` | anyone | `{ box }`, one sealed event, up to 64 KB and 2000 per link. With the owner's token it's marked `team`. |
+| `GET /api/shares/<id>/notes?after=<seq>` | anyone | `{ notes: [{ seq, box, team? }] }` |
+| `DELETE /api/shares/<id>` | owner | deletes the link, its files and notes now |
+| `GET /live/<room>` | anyone | WebSocket: every sealed message is forwarded to the room's other sockets; nothing is kept; up to 64 people |
+| `GET /s/<id>` | anyone | the client viewer page |
+
+An expired link answers 410 and its Durable Object deletes the record, notes and R2 files with an alarm.
+
+## Live messages
+
+Sealed text over `/live/<room>` with a key from HKDF(project or link key, info "cerno-live-v1"). The room is the project's `live` key from `project.json`, or a link's key. Messages (`src/lib/live.ts`):
+
+- `here` (presence every few seconds: name, color, desktop or web, session, driving), `bye`
+- `state` from the driver on every change and every second: `{ session, shot, media, frame, playing, rate, at }`
+- `ping` and `pong` for clock sync (best of five round trips)
+- `pointer` (laser, about 30 per second), `stroke` (live drawing)
+- `ask`, `give` (hand over control), `end`
+
+A follower works out where the driver is now as `frame + (now − at) × fps × rate`. Under one frame off it does nothing. Up to three frames off it changes speed by at most 3%. Further off, it jumps.

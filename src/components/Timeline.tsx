@@ -1,0 +1,107 @@
+import { useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import type { MediaMeta } from "../types";
+import { timecodeAt } from "../lib/timecode.js";
+
+export interface Tick {
+  id: string;
+  frame: number;
+  frameEnd?: number;
+  resolved: boolean;
+  client?: boolean;
+}
+
+interface Props {
+  meta: MediaMeta;
+  frame: number;
+  loop: { in: number; out: number } | null;
+  ticks: Tick[];
+  /** strip.jpg URL: 20 frames side by side, for the hover preview. */
+  strip?: string | null;
+  /** Other people's playheads in a live session. */
+  others?: { key: string; frame: number; color: string }[];
+  onSeek: (frame: number, drag: boolean) => void;
+  onTick?: (id: string) => void;
+  onScrubEnd?: () => void;
+}
+
+export function Timeline({ meta, frame, loop, ticks, strip, others = [], onSeek, onTick, onScrubEnd }: Props) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [hover, setHover] = useState<number | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const last = Math.max(1, meta.frames - 1);
+  const pct = (f: number) => `${(f / last) * 100}%`;
+
+  const frameAt = (clientX: number) => {
+    const b = bar.current!.getBoundingClientRect();
+    return Math.round(Math.max(0, Math.min(1, (clientX - b.left) / b.width)) * last);
+  };
+
+  const down = (e: RPointerEvent) => {
+    if (e.button !== 0) return;
+    (e.target as Element).setPointerCapture(e.pointerId);
+    setDragging(true);
+    onSeek(frameAt(e.clientX), true);
+  };
+  const move = (e: RPointerEvent) => {
+    const f = frameAt(e.clientX);
+    setHover(f);
+    if (dragging) onSeek(f, true);
+  };
+  const up = (e: RPointerEvent) => {
+    if (!dragging) return;
+    setDragging(false);
+    onSeek(frameAt(e.clientX), false);
+    onScrubEnd?.();
+  };
+
+  const tile = hover !== null && strip ? Math.min(19, Math.floor((hover / last) * 20)) : null;
+
+  return (
+    <div className="timeline">
+      <div className="timeline-read">
+        <span className="tc" data-testid="frame-number">
+          {frame + 1}
+        </span>
+        <span className="tc-sep">/ {meta.frames}</span>
+        <span className="tc" data-testid="timecode">
+          {timecodeAt(frame, meta.fps, meta.timecode)}
+        </span>
+      </div>
+      <div
+        ref={bar}
+        className={`timeline-bar ${dragging ? "is-dragging" : ""}`}
+        data-testid="timeline"
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerLeave={() => setHover(null)}
+      >
+        <div className="timeline-track" />
+        {loop && <div className="timeline-loop" style={{ left: pct(loop.in), width: `calc(${pct(loop.out)} - ${pct(loop.in)})` }} />}
+        {ticks.map((t) => (
+          <button
+            key={t.id}
+            className={`tick ${t.resolved ? "is-resolved" : ""} ${t.client ? "is-client" : ""}`}
+            style={{ left: pct(t.frame), width: t.frameEnd ? `max(3px, calc(${pct(t.frameEnd)} - ${pct(t.frame)}))` : undefined }}
+            title={`Note at frame ${t.frame + 1}`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => onTick?.(t.id)}
+          />
+        ))}
+        {others.map((o) => (
+          <div key={o.key} className="playhead-other" style={{ left: pct(o.frame), ["--who" as string]: o.color }} />
+        ))}
+        <div className="playhead" style={{ left: pct(frame) }} />
+        {hover !== null && (
+          <div className="timeline-hover" style={{ left: pct(hover) }}>
+            {tile !== null && <div className="timeline-thumb" style={{ backgroundImage: `url(${strip})`, backgroundPosition: `${(tile / 19) * 100}% 0` }} />}
+            <span>{hover + 1}</span>
+          </div>
+        )}
+      </div>
+      <div className="timeline-read is-right">
+        <span className="tc-sep">{timecodeAt(meta.frames - 1, meta.fps, meta.timecode)}</span>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,230 @@
+import type { VideoTrack } from "./demux";
+
+// Decodes frames on demand with WebCodecs and keeps the ones near the
+// playhead as ImageBitmaps. Work is done a GOP at a time (a keyframe and the
+// frames that depend on it), because after a flush the decoder needs a
+// keyframe again. Proxies use GOP 12, so any frame is at most 11 decodes
+// away; the scrub proxy is all-intra, so every frame is one decode.
+
+export interface FrameSourceOptions {
+  /** Most decoded frames kept at once. */
+  maxFrames?: number;
+}
+
+interface Gop {
+  /** Decode positions [start, end). */
+  start: number;
+  end: number;
+  /** Presentation indexes it covers. */
+  frames: number[];
+}
+
+export class FrameSource {
+  readonly count: number;
+  readonly width: number;
+  readonly height: number;
+  private cache = new Map<number, ImageBitmap>();
+  private gops: Gop[] = [];
+  private gopOfFrame: number[] = [];
+  private inflight = new Map<number, Promise<void>>();
+  private queue: { gop: number; resolve: () => void; reject: (e: unknown) => void }[] = [];
+  private busy = false;
+  private decoder: VideoDecoder | null = null;
+  private pending = new Map<number, (f: VideoFrame) => void>();
+  private maxFrames: number;
+  private closed = false;
+  /** The frame the viewer is on; eviction keeps frames near it. */
+  focus = 0;
+
+  constructor(
+    private track: VideoTrack,
+    options: FrameSourceOptions = {}
+  ) {
+    this.count = track.decodeOrder.length;
+    this.width = track.width;
+    this.height = track.height;
+    this.maxFrames = options.maxFrames ?? 72;
+    let current: Gop | null = null;
+    track.decodeOrder.forEach((f, d) => {
+      if (f.key || !current) {
+        current = { start: d, end: d + 1, frames: [] };
+        this.gops.push(current);
+      } else current.end = d + 1;
+      const p = track.decodeToPresent[d];
+      current.frames.push(p);
+      this.gopOfFrame[p] = this.gops.length - 1;
+    });
+  }
+
+  static async supported(track: VideoTrack): Promise<boolean> {
+    if (typeof VideoDecoder === "undefined") return false;
+    try {
+      const r = await VideoDecoder.isConfigSupported({ codec: track.codec, codedWidth: track.width, codedHeight: track.height, description: track.description });
+      return !!r.supported;
+    } catch {
+      return false;
+    }
+  }
+
+  private makeDecoder(): VideoDecoder {
+    const dec = new VideoDecoder({
+      output: (frame) => {
+        const p = Math.round(frame.timestamp);
+        const done = this.pending.get(p);
+        if (done) {
+          this.pending.delete(p);
+          done(frame);
+        } else frame.close();
+      },
+      error: (e) => {
+        console.error("Decoder error", e);
+        this.decoder = null;
+      }
+    });
+    dec.configure({ codec: this.track.codec, codedWidth: this.track.width, codedHeight: this.track.height, description: this.track.description, optimizeForLatency: true });
+    return dec;
+  }
+
+  /** A decoded frame if it's ready now. */
+  peek(p: number): ImageBitmap | null {
+    return this.cache.get(p) ?? null;
+  }
+
+  has(p: number): boolean {
+    return this.cache.has(p);
+  }
+
+  /** The frame, decoding its GOP if needed. `urgent` jumps the queue (a seek). */
+  async frame(p: number, urgent = true): Promise<ImageBitmap | null> {
+    p = Math.max(0, Math.min(this.count - 1, Math.round(p)));
+    const hit = this.cache.get(p);
+    if (hit) return hit;
+    await this.ensureGop(this.gopOfFrame[p], urgent);
+    return this.cache.get(p) ?? null;
+  }
+
+  /** Decode ahead (or behind, for reverse play) without waiting. */
+  prefetch(from: number, direction: 1 | -1, gops = 2): void {
+    const g = this.gopOfFrame[Math.max(0, Math.min(this.count - 1, Math.round(from)))];
+    for (let i = 0; i <= gops; i += 1) {
+      const target = g + i * direction;
+      if (target < 0 || target >= this.gops.length) break;
+      void this.ensureGop(target, false).catch(() => {});
+    }
+  }
+
+  private ensureGop(g: number, urgent: boolean): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    const gop = this.gops[g];
+    if (!gop || gop.frames.every((p) => this.cache.has(p))) return Promise.resolve();
+    const running = this.inflight.get(g);
+    if (running) {
+      if (urgent) this.bump(g);
+      return running;
+    }
+    const promise = new Promise<void>((resolve, reject) => {
+      const job = { gop: g, resolve, reject };
+      if (urgent) {
+        // A seek: drop prefetch work that hasn't started, it's for the old place.
+        for (const j of this.queue.splice(0)) {
+          this.inflight.delete(j.gop);
+          j.resolve();
+        }
+        this.queue.unshift(job);
+      } else this.queue.push(job);
+    });
+    this.inflight.set(g, promise);
+    void this.pump();
+    return promise;
+  }
+
+  private bump(g: number) {
+    const i = this.queue.findIndex((j) => j.gop === g);
+    if (i > 0) this.queue.unshift(...this.queue.splice(i, 1));
+  }
+
+  private async pump() {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      while (this.queue.length && !this.closed) {
+        const job = this.queue.shift()!;
+        try {
+          await this.decodeGop(job.gop);
+          job.resolve();
+        } catch (e) {
+          job.reject(e);
+        } finally {
+          this.inflight.delete(job.gop);
+        }
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async decodeGop(g: number) {
+    const gop = this.gops[g];
+    if (!this.decoder || this.decoder.state === "closed") this.decoder = this.makeDecoder();
+    const dec = this.decoder;
+    const waits: Promise<void>[] = [];
+    for (let d = gop.start; d < gop.end; d += 1) {
+      const p = this.track.decodeToPresent[d];
+      const f = this.track.decodeOrder[d];
+      if (!this.cache.has(p)) {
+        waits.push(
+          new Promise<void>((resolve) => {
+            this.pending.set(p, (frame) => {
+              createImageBitmap(frame)
+                .then((bmp) => {
+                  if (this.closed) bmp.close();
+                  else this.cache.set(p, bmp);
+                })
+                .catch(() => {})
+                .finally(() => {
+                  frame.close();
+                  resolve();
+                });
+            });
+          })
+        );
+      }
+      // timestamp carries the presentation index, so output frames name themselves
+      dec.decode(new EncodedVideoChunk({ type: d === gop.start ? "key" : "delta", timestamp: p, data: f.data }));
+    }
+    await dec.flush();
+    // Anything the decoder didn't hand back (shouldn't happen) must not hang the queue.
+    for (let d = gop.start; d < gop.end; d += 1) {
+      const p = this.track.decodeToPresent[d];
+      const left = this.pending.get(p);
+      if (left) {
+        this.pending.delete(p);
+        waits.push(Promise.resolve());
+      }
+    }
+    await Promise.all(waits);
+    this.evict();
+  }
+
+  private evict() {
+    if (this.cache.size <= this.maxFrames) return;
+    const far = [...this.cache.keys()].sort((a, b) => Math.abs(b - this.focus) - Math.abs(a - this.focus));
+    for (const p of far.slice(0, this.cache.size - this.maxFrames)) {
+      this.cache.get(p)?.close();
+      this.cache.delete(p);
+    }
+  }
+
+  close() {
+    this.closed = true;
+    for (const j of this.queue.splice(0)) j.resolve();
+    for (const b of this.cache.values()) b.close();
+    this.cache.clear();
+    try {
+      this.decoder?.close();
+    } catch {
+      // already closed
+    }
+    this.decoder = null;
+  }
+}

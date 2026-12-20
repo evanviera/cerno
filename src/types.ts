@@ -1,0 +1,99 @@
+// Shared shapes. Folder format: docs/format.md (and AGENTS_MD in lib/folder.ts).
+
+/** A media file (or image sequence) found in the review folder. Paths are relative to the folder. */
+export interface FileEntry {
+  path: string;
+  size: number;
+  /** Modified time, ms. */
+  mtime: number;
+  /** False for a cloud placeholder (online-only). Never read in the background. */
+  local: boolean;
+}
+
+export type MediaKind = "video" | "image" | "sequence";
+
+/** One reviewable thing: a video file, a still, or a numbered image sequence. */
+export interface MediaItem {
+  /** Content id (lib/ids): same for everyone, survives renames and moves. Empty until hashed. */
+  id: string;
+  kind: MediaKind;
+  /** The files: one, or a sequence's frames in order. */
+  paths: string[];
+  /** Display name: the file name, or "name.####.png" for a sequence. */
+  name: string;
+  /** Which shot it belongs to (lib/shots). */
+  shot: string;
+  /** Version number from the name (v003 is 3), else 1. */
+  version: number;
+  /** "v003", or "v1" when the name has none. */
+  label: string;
+  size: number;
+  mtime: number;
+  local: boolean;
+}
+
+export interface Shot {
+  key: string;
+  name: string;
+  /** Folder it's in, relative ("" for the top). */
+  dir: string;
+  /** Oldest first. */
+  versions: MediaItem[];
+}
+
+/** What the proxy maker learned about a source (cerno-data/media/<id>/meta.json). */
+export interface MediaMeta {
+  format: 1;
+  id: string;
+  kind: MediaKind;
+  /** Frame count (1 for a still). */
+  frames: number;
+  /** Frame rate as a ratio, e.g. [24000, 1001]. Stills use [24, 1]. */
+  fps: [number, number];
+  width: number;
+  height: number;
+  /** Source start timecode ("01:00:00:00"), if it has one. */
+  timecode?: string;
+  dropFrame?: boolean;
+  hasAudio: boolean;
+  /** Source codec as ffprobe names it ("prores", "h264"...). */
+  codec?: string;
+  source: { name: string; size: number };
+  /** Which encoder made the proxy, and the app version. */
+  encoder: string;
+  app: string;
+  madeAt: number;
+}
+
+export type ProxyState = "waiting" | "claimed" | "making" | "ready" | "failed" | "offline";
+
+export interface ProxyProgress {
+  id: string;
+  state: ProxyState;
+  /** 0–1 while making. */
+  pct?: number;
+  /** Who is making it, when someone else claimed it. */
+  by?: string;
+  error?: string;
+}
+
+/** One stroke of a drawing. Coordinates are 0–1 across the frame, so drawings fit any size. */
+export interface Stroke {
+  tool: "pen" | "arrow" | "line" | "rect" | "ellipse" | "text";
+  color: string;
+  /** Width as a fraction of the frame's height. */
+  width: number;
+  /** Pen: every point. Shapes: [start, end]. Text: [where]. */
+  points: [number, number][];
+  text?: string;
+}
+
+/** Device config, kept by the native side (never in the shared folder). */
+export interface AppConfig {
+  name: string;
+  /** Review folders opened on this computer, most recent first. */
+  recent: { path: string; name: string }[];
+  /** Email-code sign-in for share links (lib/account). */
+  account?: { email: string; att: unknown; relayKey: string } | null;
+  serviceUrl?: string;
+}

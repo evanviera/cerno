@@ -1,0 +1,52 @@
+/* The client viewer (browser, from a link). */
+
+.client-gate {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  background: var(--ui-bg);
+}
+
+.client-card {
+  width: min(440px, 90vw);
+  color: var(--ui-text);
+}
+
+.client-card h1 {
+  margin: 0 0 var(--ui-space-4);
+  color: var(--ui-text-strong);
+  font-size: var(--ui-text-2xl);
+  font-weight: var(--ui-weight-semibold);
+  line-height: var(--ui-leading-tight);
+}
+
+.client-card form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+  margin-top: var(--ui-space-6);
+}
+
+.client-card .error {
+  margin: 0;
+  color: var(--ui-danger);
+  font-size: var(--ui-text-sm);
+}
+
+.client-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-5);
+  min-height: 32px;
+  padding: 0 var(--ui-space-6);
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-sm);
+  background: var(--ui-chrome);
+  border-bottom: 1px solid var(--ui-border-soft);
+}
+
+.client-bar b {
+  color: var(--ui-text-strong);
+  font-weight: var(--ui-weight-medium);
+}

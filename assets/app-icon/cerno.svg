@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Forme app icon recipe: ink tile on the macOS grid, one light glyph, one accent part. -->
+  <!-- Cerno: a frame over a timeline; the accent is the playhead, where you stop and decide. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#090909"/>
+  <rect x="268" y="300" width="488" height="300" rx="40" fill="none" stroke="#f2f2f2" stroke-width="56"/>
+  <line x1="268" y1="720" x2="756" y2="720" stroke="#f2f2f2" stroke-width="32" stroke-linecap="round"/>
+  <circle cx="580" cy="720" r="46" fill="#3b8cff"/>
+</svg>

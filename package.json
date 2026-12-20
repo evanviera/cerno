@@ -1,0 +1,44 @@
+{
+  "name": "cerno",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev:vite": "vite --host 127.0.0.1 --port 1460",
+    "dev:service": "tsx service/dev-server.ts",
+    "demo:media": "node scripts/make-demo-media.mjs",
+    "build:web": "tsc && vite build",
+    "build:viewer": "vite build --mode viewer",
+    "check:service": "tsc -p service",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build --config src-tauri/tauri.local.conf.json",
+    "tauri:build:release": "tauri build",
+    "release:version": "node scripts/release-version.mjs"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^2.5.0",
+    "@noble/curves": "^2.5.1",
+    "@noble/hashes": "^2.5.1",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
+    "mp4box": "^2.6.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@playwright/test": "1.61",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^4.7.0",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7",
+    "ws": "^8.23.4"
+  }
+}
