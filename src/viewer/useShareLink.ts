@@ -1,0 +1,164 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CernoEvent, EventBody } from "../lib/events";
+import type { ShareInfoPublic, ShareManifest } from "../lib/share";
+import { newSecret, signEvent, verifyEvent } from "../lib/events.js";
+import { contentKey } from "../lib/seal.js";
+import { clientAllowed, fetchOpen, fileName, listNotes, postNote, readManifest, shareInfo } from "../lib/share.js";
+
+// One client link in the browser: open it (with its password), download and
+// unseal its review copies, and keep its notes in step with the team.
+
+export interface LinkPlace {
+  id: string;
+  key: string;
+}
+
+/** "/s/<id>#<key>" on the review service; "?s=<id>#<key>" on the Vite dev server. */
+export function placeFrom(loc: Pick<Location, "pathname" | "search" | "hash">): LinkPlace | null {
+  const id = /^\/s\/([A-Za-z0-9_-]{16})\/?$/.exec(loc.pathname)?.[1] ?? new URLSearchParams(loc.search).get("s");
+  const key = /^#([0-9a-f]{64})$/.exec(loc.hash)?.[1];
+  return id && /^[A-Za-z0-9_-]{16}$/.test(id) && key ? { id, key } : null;
+}
+
+/** The service is whoever served this page, unless the build says otherwise. */
+export function viewerService(): string {
+  return (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_SERVICE_URL || location.origin;
+}
+
+const SECRET = "cerno:viewer:secret";
+const NAME = "cerno:viewer:name";
+
+/** A key for this browser, so the team can tell one reviewer's notes from another's. */
+export function browserSecret(): string {
+  let s = localStorage.getItem(SECRET);
+  if (!s || !/^[0-9a-f]{64}$/.test(s)) {
+    s = newSecret();
+    localStorage.setItem(SECRET, s);
+  }
+  return s;
+}
+
+export const savedName = () => localStorage.getItem(NAME) ?? "";
+export const saveName = (n: string) => localStorage.setItem(NAME, n.trim().slice(0, 60));
+
+export type Phase = "loading" | "password" | "open" | "error";
+
+export interface ShareLink {
+  phase: Phase;
+  error: string | null;
+  info: ShareInfoPublic | null;
+  manifest: ShareManifest | null;
+  events: CernoEvent[];
+  unlock(password: string): Promise<void>;
+  /** Unsealed bytes of one of an item's files, fetched once. */
+  file(media: string, name: string): Promise<Uint8Array>;
+  progress: Record<string, number>;
+  post(body: EventBody, name: string): Promise<CernoEvent>;
+}
+
+export function useShareLink(service: string, place: LinkPlace | null): ShareLink {
+  const [phase, setPhase] = useState<Phase>("loading");
+  const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<ShareInfoPublic | null>(null);
+  const [manifest, setManifest] = useState<ShareManifest | null>(null);
+  const [remote, setRemote] = useState<{ event: CernoEvent; team: boolean }[]>([]);
+  const [mine, setMine] = useState<CernoEvent[]>([]);
+  const [progress, setProgress] = useState<Record<string, number>>({});
+  const ckey = useRef<Uint8Array | null>(null);
+  const cache = useRef(new Map<string, Promise<Uint8Array>>());
+
+  const open = useCallback(
+    async (password: string) => {
+      if (!place) return;
+      const m = await readManifest(service, place.id, place.key, password);
+      ckey.current = contentKey(place.key, password);
+      setManifest(m);
+      setPhase("open");
+      document.title = m.title || "Review";
+    },
+    [service, place]
+  );
+
+  useEffect(() => {
+    if (!place) {
+      setError("This link is missing its key. Ask for the link again, and copy all of it.");
+      setPhase("error");
+      return;
+    }
+    shareInfo(service, place.id)
+      .then(async (i) => {
+        setInfo(i);
+        if (i.password) setPhase("password");
+        else await open("");
+      })
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : String(e));
+        setPhase("error");
+      });
+  }, [service, place, open]);
+
+  // Notes on the link: the client's own and everyone else's, plus the team's answers.
+  useEffect(() => {
+    if (phase !== "open" || !place) return;
+    let dead = false;
+    let last = 0;
+    const pull = async () => {
+      try {
+        const got = await listNotes(service, place.id, place.key, last);
+        last = got.last;
+        if (!dead && got.notes.length) setRemote((r) => [...r, ...got.notes]);
+      } catch {
+        // offline for a moment
+      }
+    };
+    void pull();
+    const t = window.setInterval(() => void pull(), 8000);
+    return () => {
+      dead = true;
+      window.clearInterval(t);
+    };
+  }, [phase, service, place]);
+
+  const events = useMemo(() => {
+    if (!manifest) return [];
+    const media = manifest.items.map((i) => i.id);
+    const team = [...manifest.notes, ...remote.filter((r) => r.team).map((r) => r.event)].filter((e) => verifyEvent(e) && !e.client);
+    const clients = [...remote.filter((r) => !r.team).map((r) => r.event), ...mine];
+    const byId = new Map([...team, ...clients].map((e) => [e.id, e]));
+    const seen = new Set<string>();
+    return [...team, ...clients.filter((e) => clientAllowed(e, media, byId))].filter((e) => !seen.has(e.id) && !!seen.add(e.id));
+  }, [manifest, remote, mine]);
+
+  const file = useCallback(
+    (media: string, name: string) => {
+      const n = fileName(media, name);
+      let p = cache.current.get(n);
+      if (!p) {
+        if (!place || !ckey.current) return Promise.reject(new Error("The link isn't open."));
+        p = fetchOpen(service, place.id, ckey.current, n, (q) => setProgress((s) => ({ ...s, [n]: q })));
+        p.catch(() => cache.current.delete(n));
+        cache.current.set(n, p);
+      }
+      return p;
+    },
+    [service, place]
+  );
+
+  const post = useCallback(
+    async (body: EventBody, name: string) => {
+      if (!place) throw new Error("The link isn't open.");
+      const e = signEvent({ ...body, client: true }, browserSecret(), name);
+      setMine((m) => [...m, e]);
+      try {
+        await postNote(service, place.id, place.key, e);
+      } catch (err) {
+        setMine((m) => m.filter((x) => x.id !== e.id));
+        throw err;
+      }
+      return e;
+    },
+    [service, place]
+  );
+
+  return { phase, error, info, manifest, events, unlock: open, file, progress, post };
+}

@@ -1,0 +1,118 @@
+import type { AppConfig, FileEntry, MediaKind, ProxyProgress } from "./types";
+import { mockBackend } from "./lib/mockBackend.js";
+
+export interface ProxyJob {
+  id: string;
+  kind: MediaKind;
+  paths: string[];
+  /** Frame rate for an image sequence (asked once; movies carry their own). */
+  fps?: [number, number];
+}
+
+export type BackendEvent = "folder-changed" | "proxy" | "menu" | "open-link";
+
+/** Everything the UI needs from the native side. The browser build (dev and
+ *  e2e tests) swaps in a mock that serves the demo project from public/demo/. */
+export interface Backend {
+  native: boolean;
+  /** This computer's signing key, hex. Made on first launch, never leaves the device. */
+  deviceSecret(): Promise<string>;
+  loadConfig(): Promise<AppConfig>;
+  saveConfig(config: AppConfig): Promise<void>;
+  pickFolder(): Promise<string | null>;
+  /** Media files under a review folder (skips cerno-data and dot-folders). */
+  scan(root: string): Promise<FileEntry[]>;
+  /** Content ids, one per item (a file, or a sequence's frames). Never reads online-only files: "" for those. */
+  mediaIds(root: string, items: { paths: string[] }[]): Promise<string[]>;
+  readText(root: string, rel: string): Promise<string | null>;
+  /** Only cerno-data/project.json (when it doesn't exist yet) and cerno-data/AGENTS.md. */
+  writeText(root: string, rel: string, text: string): Promise<void>;
+  /** Only this computer's own notes file, or a client-notes file it owns. */
+  appendLines(root: string, rel: string, lines: string[]): Promise<void>;
+  /** Every notes file: path and text. */
+  readNotes(root: string): Promise<{ path: string; text: string }[]>;
+  /** Make proxies for these, in the background; "proxy" events report progress. */
+  makeProxies(root: string, jobs: ProxyJob[], name: string): Promise<void>;
+  /** Which of these ids have proxies (meta.json present), and their meta text. */
+  proxyMetas(root: string, ids: string[]): Promise<Record<string, string>>;
+  /** A proxy file's bytes, or null if it isn't here (yet). */
+  readMedia(root: string, id: string, file: string): Promise<ArrayBuffer | null>;
+  /** URL for an <img> of a proxy file (poster, strip, still). */
+  mediaUrl(root: string, id: string, file: string): string;
+  watch(root: string | null): Promise<void>;
+  on(event: BackendEvent, handler: (payload: unknown) => void): () => void;
+  /** Open the original in the system player (QuickTime on a Mac) for a pixel check. */
+  openOriginal(root: string, path: string): Promise<void>;
+  /** Save bytes where the person picks (exports). False if they cancelled. */
+  saveAs(name: string, bytes: Uint8Array): Promise<boolean>;
+  /** Write a new file into a folder (a frame for Locus). Returns its path. Never overwrites. */
+  writeInto(dir: string, name: string, bytes: Uint8Array): Promise<string>;
+  /** Forme pairing: another app's card on this computer. */
+  pairingCard(app: string): Promise<string | null>;
+  writePairingCard(text: string): Promise<void>;
+  /** Leave a note for another Forme app (docs/forme-pairing.md). */
+  leaveNote(app: string, text: string): Promise<void>;
+  openLink(url: string): Promise<void>;
+  /** The cerno:// link the app was started with, once. */
+  takeLink(): Promise<string | null>;
+}
+
+export type { ProxyProgress };
+
+const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+function b64url(s: string): string {
+  return btoa(unescape(encodeURIComponent(s))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function tauriBackend(): Promise<Backend> {
+  const { invoke, convertFileSrc } = await import("@tauri-apps/api/core");
+  const { listen } = await import("@tauri-apps/api/event");
+  const names: Record<BackendEvent, string> = { "folder-changed": "folder:changed", proxy: "proxy:progress", menu: "menu", "open-link": "open-link" };
+  const url = (root: string, id: string, file: string) => convertFileSrc(`${b64url(root)}/${id}/${file}`, "cmedia");
+  return {
+    native: true,
+    deviceSecret: () => invoke("device_secret"),
+    loadConfig: () => invoke("load_config"),
+    saveConfig: (config) => invoke("save_config", { config }),
+    pickFolder: () => invoke("pick_folder"),
+    scan: (root) => invoke("scan_folder", { root }),
+    mediaIds: (root, items) => invoke("media_ids", { root, items: items.map((i) => i.paths) }),
+    readText: (root, rel) => invoke("read_text", { root, rel }),
+    writeText: (root, rel, text) => invoke("write_text", { root, rel, text }),
+    appendLines: (root, rel, lines) => invoke("append_lines", { root, rel, lines }),
+    readNotes: (root) => invoke("read_notes", { root }),
+    makeProxies: (root, jobs, name) => invoke("make_proxies", { root, jobs, name }),
+    proxyMetas: (root, ids) => invoke("proxy_metas", { root, ids }),
+    async readMedia(root, id, file) {
+      const res = await fetch(url(root, id, file));
+      return res.ok ? res.arrayBuffer() : null;
+    },
+    mediaUrl: url,
+    watch: (root) => invoke("watch_folder", { root }),
+    openOriginal: (root, path) => invoke("open_original", { root, path }),
+    saveAs: (name, bytes) => invoke("save_as", bytes, { headers: { "x-name": encodeURIComponent(name) } }),
+    writeInto: (dir, name, bytes) => invoke("write_into", bytes, { headers: { "x-dir": encodeURIComponent(dir), "x-name": encodeURIComponent(name) } }),
+    pairingCard: (app) => invoke("pairing_card", { app }),
+    writePairingCard: (text) => invoke("write_pairing_card", { text }),
+    leaveNote: (app, text) => invoke("leave_note", { app, text }),
+    openLink: (link) => invoke("open_link", { url: link }),
+    takeLink: () => invoke("take_link"),
+    on(event, handler) {
+      let stop: (() => void) | null = null;
+      let dead = false;
+      void listen<unknown>(names[event], (e) => handler(e.payload)).then((u) => (dead ? u() : (stop = u)));
+      return () => {
+        dead = true;
+        stop?.();
+      };
+    }
+  };
+}
+
+let backend: Promise<Backend> | null = null;
+
+export function getBackend(): Promise<Backend> {
+  backend ??= isTauri ? tauriBackend() : Promise.resolve(mockBackend());
+  return backend;
+}

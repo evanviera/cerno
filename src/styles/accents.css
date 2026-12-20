@@ -1,0 +1,54 @@
+/* Color by element type (the default look). Quiet mode (data-quiet) turns it all back to greys. */
+.avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-size-avatar);
+  height: var(--ui-size-avatar);
+  color: var(--ui-avatar-text);
+  font-size: var(--ui-text-xs);
+  font-weight: var(--ui-weight-semibold);
+  background: var(--ui-avatar-bg);
+  border-radius: var(--ui-radius-pill);
+}
+
+.avatar.small {
+  width: 22px;
+  height: 22px;
+}
+
+:root:not([data-quiet]) .avatar {
+  color: var(--ui-white);
+  background: var(--person, var(--ui-avatar-bg));
+}
+
+/* Status: green approved, amber needs changes, grey in review. Small dots, never fills. */
+.dot.status-approved {
+  background: var(--ui-success);
+}
+
+.dot.status-changes {
+  background: var(--ui-warning);
+}
+
+.dot.status-review {
+  background: var(--ui-text-faint);
+}
+
+.dot.is-unread {
+  background: var(--ui-accent);
+}
+
+:root:not([data-quiet]) .tick.is-client {
+  background: var(--ui-warning);
+}
+
+:root[data-quiet] .dot.status-approved,
+:root[data-quiet] .dot.status-changes {
+  background: var(--ui-text-muted);
+}
+
+:root[data-quiet] .live-dot {
+  background: var(--ui-text-muted);
+}

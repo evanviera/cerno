@@ -1,0 +1,40 @@
+# Cerno — notes for AI agents
+
+Frame-accurate review of shots and versions: scrub frame by frame, draw on a frame, leave notes pinned to it, compare versions, approve, review together live, and send clients a browser link. Folder-based on Drive or Dropbox; originals are never touched. Tauri 2 (Rust) + React/TypeScript, part of the Forme suite. Design and decisions: `docs/plan.md`. What to build next: `docs/roadmap.md` (tick its checklist as items land). Folder and link formats: `docs/format.md`.
+
+## Where code lives
+
+- `src/player/` — the playback engine, shared by the app and the client viewer. `demux.ts` (mp4box → samples in decode order), `frames.ts` (WebCodecs decoder, a GOP at a time, ImageBitmap cache near the playhead), `player.ts` (seek, step, play, J/K/L, loop, WebAudio, scrub proxy while dragging), `useMedia.ts` (React: load a media item's proxies into a Player).
+- `src/lib/` — pure logic. `shots.ts` (files → shots and versions by name), `timecode.ts`, `events.ts` (signed note events), `state.ts` (events → notes, statuses, lists, shares; pure), `folder.ts` (cerno-data paths, AGENTS.md text, `FORMAT_VERSION`), `seal.ts` (AES-GCM files, XChaCha text, key derivations), `live.ts` (live messages, clock sync, follow rule), `share.ts` (client links: manifest, upload in parts, notes back and forth, what a client may do), `account.ts` (Forme email sign-in, attestation), `pairing.ts` (Forme pairing card and notes; docs/forme-pairing.md), `draw.ts`, `keymap.ts`, `prefs.ts`, `exportNotes.ts`, `mockBackend.ts` (browser build with the demo project).
+- `src/components/` — React, prop-driven. `ProjectScreen.tsx` is the main screen; `useProject.ts` (scan, ids, proxies, notes, folder watching), `useLive.tsx` (live sessions), `useShares.ts` (making links, pulling client notes), `useReviewKeys.ts` + `playbackKeys.ts` (keys through the keymap), `Viewer.tsx` (frame, compare modes) + `FrameView.tsx` + `DrawLayer.tsx`, `Timeline.tsx`, `NotesPanel.tsx`, `ShotList.tsx`, `ShareDialog.tsx`, `SuiteActions.tsx` (Limn, Atrium, Locus).
+- `src/viewer/` — the client's browser viewer (`viewer.html`, built with `npm run build:viewer` into `dist-viewer/`). Reuses the player and most components.
+- `src/styles.css` — `@import` barrel; real CSS in `src/styles/*.css`.
+- `src-tauri/src/` — `lib.rs` (commands, `cmedia://` protocol, deep links), `store.rs` (device key, config, safe folder reads and writes), `scan.rs` (walk, online-only check), `ids.rs` (content ids), `ffmpeg.rs` (finding ffmpeg, encoder choice, probe), `proxy.rs` (making review copies, claim files), `watch.rs`, `pairing.rs`, `menu.rs`, `tests.rs`.
+- `service/` — the review service at review.forme.md: `core.ts` (API, shared), `worker.ts` (Cloudflare Worker, Durable Objects, R2), `dev-server.ts` (local). See `service/README.md`.
+- `scripts/` — `fetch-ffmpeg.mjs` + `build-ffmpeg-mac.sh` (bundled LGPL ffmpeg), `make-demo-media.mjs` (demo project for the browser build and tests), app-kit release scripts.
+
+## Rules
+
+- **Originals are never touched.** Cerno reads media and writes only inside `cerno-data/`. Rust enforces it (`store::safe_join`, `media_file`, `write_text`).
+- **Each computer writes only its own files**: `cerno-data/notes/<its key>.jsonl` (append only) and `media/<id>/` for proxies it claimed. Client notes go to `notes/client-<share>.jsonl`, written only by the computer that made the link.
+- **Every event is signed.** Never trust one whose signature fails; only the author may edit or delete a note (`state.ts`).
+- **The review service never sees the work.** Files are sealed before upload and the key rides in the link's `#fragment`; live messages and link notes are sealed text. Keep sealing in `seal.ts`.
+- **Never read an online-only file in the background**, and never transcode one. Only proxies leave the folder, and only through a client link the person made.
+- When the event or folder format changes, update `AGENTS_MD` in `src/lib/folder.ts`, `docs/format.md`, and bump `FORMAT_VERSION`.
+- The frame number is the address: frames are 0-based indexes into the proxy, shown +1.
+- ffmpeg stays LGPL: never bundle a build with `--enable-gpl` or `--enable-nonfree` (`fetch-ffmpeg.mjs` refuses them).
+- Keys: add a command to `COMMANDS` in `lib/keymap.ts`, never a hard-coded key.
+- Personal state (theme, Quiet mode, read marks, keymap, panel widths) stays on the device.
+- Keep files under ~600 lines. Relative value imports use a `.js` extension; type-only imports omit it.
+
+## Branding
+
+Follow **[evanviera/forme-brand](https://github.com/evanviera/forme-brand)**. `src/styles/tokens.css` is a copy of its `tokens/ui.css`; change forme-brand first. Blue only for the playhead, the next action, selection, focus and unread dots. Drawing colors are user content (`brand-ignore`). Never name the studio behind the apps. Before finishing visual work: `node scripts/check.mjs ../cerno` from a forme-brand checkout.
+
+## Verify after changes
+
+```sh
+npm run build:web && npm run check:service && npm run test:unit
+(cd src-tauri && cargo test)        # needs ffmpeg on PATH for the proxy tests
+npx playwright test --trace off     # in the cloud: PW_CHROMIUM=/opt/pw-browsers/chromium
+```

@@ -1,0 +1,9 @@
+/* Barrel: tokens first (a copy of forme-brand tokens/ui.css), then the app's partials in cascade order. */
+@import "./styles/tokens.css";
+@import "./styles/base.css";
+@import "./styles/shell.css";
+@import "./styles/viewer.css";
+@import "./styles/notes.css";
+@import "./styles/dialogs.css";
+@import "./styles/client.css";
+@import "./styles/accents.css";

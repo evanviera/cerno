@@ -1,0 +1,149 @@
+name: Release
+
+# The Forme app release pipeline (forme-website/app-kit). Identical in every app:
+# the app name comes from productName in src-tauri/tauri.conf.json.
+# Run it from the Actions tab with a version, or push a vX.Y.Z tag.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, without the leading v"
+        required: true
+        type: string
+      mac_runner:
+        description: "Where to build macOS: studio (the Mac Studio runner) or github (GitHub's hosted Macs)"
+        required: false
+        default: studio
+        type: choice
+        options:
+          - studio
+          - github
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build ${{ matrix.platform.name }} release
+    # The macOS build runs on Evan's Mac Studio (a self-hosted runner labelled
+    # forme-mac) because GitHub's hosted Macs are often unavailable. Choose
+    # mac_runner: github to use them instead. The Studio runner refuses any job
+    # that isn't this workflow, started by Evan, on main or a v* tag (see
+    # forme-website/docs/release-standard.md), so pull requests never reach it.
+    runs-on: ${{ fromJSON(matrix.platform.runner) }}
+
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
+
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        platform:
+          - name: macOS
+            runner: ${{ inputs.mac_runner == 'github' && '"macos-latest"' || '["self-hosted", "macOS", "ARM64", "forme-mac"]' }}
+          - name: Windows
+            runner: '"windows-latest"'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Read the app name
+        shell: bash
+        run: echo "APP_NAME=$(node -p "require('./src-tauri/tauri.conf.json').productName")" >> "$GITHUB_ENV"
+
+      - name: Import Apple Developer certificate
+        if: matrix.platform.name == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        # A throwaway keychain in the job's temp folder, added to the search
+        # list without becoming the default, so a self-hosted Mac's own
+        # keychains are left alone. The cleanup step below deletes it.
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/forme-release-$GITHUB_RUN_ID.keychain-db"
+          echo "KEYCHAIN_PATH=$KEYCHAIN" >> "$GITHUB_ENV"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -t 3600 -u "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          # The certificate's SHA-1, not its name: the name is ambiguous when a
+          # login keychain holds the same certificate.
+          CERT_ID=$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/Developer ID Application/ { print $2; exit }')
+          if [ -z "$CERT_ID" ]; then
+            echo "Developer ID Application identity not found in imported certificate."
+            security find-identity -v -p codesigning "$KEYCHAIN"
+            exit 1
+          fi
+          echo "APPLE_SIGNING_IDENTITY=$CERT_ID" >> "$GITHUB_ENV"
+
+      - name: Build and upload Tauri release
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ env.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          tagName: ${{ env.RELEASE_TAG }}
+          releaseName: ${{ env.APP_NAME }} ${{ env.RELEASE_TAG }}
+          releaseBody: "See the assets below to download and install ${{ env.APP_NAME }}."
+          # Draft until every platform has uploaded; the publish job below
+          # makes it public. A public release with only the macOS assets sends
+          # Windows downloads (and the "latest" links on forme.md) to a 404.
+          releaseDraft: true
+          releaseCommitish: ${{ github.sha }}
+          prerelease: false
+          uploadUpdaterJson: true
+
+      - name: Remove the signing keychain
+        if: always() && matrix.platform.name == 'macOS'
+        run: |
+          if [ -n "$KEYCHAIN_PATH" ]; then security delete-keychain "$KEYCHAIN_PATH" || true; fi
+          rm -f "$RUNNER_TEMP/certificate.p12"
+
+  publish:
+    name: Publish release
+    needs: release
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Installed copies reject updates signed with any key but the one in
+      # tauri.conf.json, so stop here (the release stays a draft) on a mismatch.
+      - name: Check updater signatures match the app's public key
+        run: |
+          gh release download "$RELEASE_TAG" --repo "${{ github.repository }}" --pattern "*.sig" --dir sigs
+          python3 scripts/check-updater-signatures.py sigs/*.sig
+
+      - name: Publish the draft once macOS and Windows assets are uploaded
+        run: gh release edit "$RELEASE_TAG" --repo "${{ github.repository }}" --draft=false --latest

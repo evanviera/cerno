@@ -1,0 +1,35 @@
+name = "cerno-review"
+main = "worker.ts"
+compatibility_date = "2026-12-01"
+
+# Where client links and live sessions live. Keep it here so every deploy keeps the domain.
+routes = [{ pattern = "review.forme.md", custom_domain = true }]
+workers_dev = true
+preview_urls = false
+
+# The client viewer page (npm run build:viewer writes it).
+[assets]
+directory = "../dist-viewer"
+binding = "ASSETS"
+not_found_handling = "none"
+html_handling = "none"
+
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "LiveRoom"
+
+[[durable_objects.bindings]]
+name = "SHARES"
+class_name = "ShareBox"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "cerno-review"
+
+[vars]
+# The Forme account service (Atrium's email-code sign-in). Its public key checks who made a link.
+ACCOUNTS_URL = "https://atrium-relay.forme.md"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveRoom", "ShareBox"]
