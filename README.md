@@ -39,7 +39,7 @@ The Playwright suite starts its own review service and Vite. It checks exact fra
 `npm run tauri:build` runs `scripts/fetch-ffmpeg.mjs`, which puts ffmpeg and ffprobe in `src-tauri/binaries/` as Tauri sidecars:
 
 - **macOS:** builds FFmpeg 7.1.1 from source as LGPL with VideoToolbox (`scripts/build-ffmpeg-mac.sh`), cached in `~/Library/Caches/cerno-ffmpeg/`. It needs Xcode command line tools and takes a few minutes the first time.
-- **Windows:** downloads an LGPL build from BtbN/FFmpeg-Builds.
+- **Windows:** downloads BtbN/FFmpeg-Builds' LGPL build of FFmpeg 8.1, or their newest release branch if 8.1 is gone.
 - **Linux:** copies the ffmpeg on your PATH (development only).
 
 The script refuses any build configured with `--enable-gpl` or `--enable-nonfree`. Cerno picks the best working H.264 encoder at launch: VideoToolbox on a Mac; NVENC, QuickSync, AMF or Media Foundation on Windows; then x264 or OpenH264 if the build has them. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
