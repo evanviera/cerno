@@ -24,6 +24,7 @@ import { useReviewKeys } from "./useReviewKeys.js";
 import { runPlayback } from "./playbackKeys.js";
 import { Shortcuts } from "./Shortcuts.js";
 import { ListDialog } from "./ListDialog.js";
+import { useCorrections } from "./useCorrections.js";
 import { useLive } from "./useLive.js";
 import { serviceUrl } from "../lib/live.js";
 import { SessionControls } from "./SessionControls.js";
@@ -66,8 +67,16 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const winW = useWindowWidth();
   const jRate = useRef(1);
 
-  const shot: Shot | null = useMemo(() => shots.find((s) => s.key === shotKey) ?? shots[0] ?? null, [shots, shotKey]);
+  // Stay on the item you're looking at when its shot changes (someone combined or separated versions).
+  const lastItem = useRef<string | null>(null);
+  const shot: Shot | null = useMemo(() => {
+    const byKey = shots.find((s) => s.key === shotKey);
+    if (byKey && (!mediaId || byKey.versions.some((v) => v.id === mediaId))) return byKey;
+    const id = mediaId ?? (shotKey ? lastItem.current : null);
+    return (id ? findMedia(shots, id)?.shot : undefined) ?? byKey ?? shots[0] ?? null;
+  }, [shots, shotKey, mediaId]);
   const item: MediaItem | null = useMemo(() => (shot ? shot.versions.find((v) => v.id && v.id === mediaId) ?? latest(shot) : null), [shot, mediaId]);
+  lastItem.current = item?.id || null;
   const meta = item?.id ? metas[item.id] ?? null : null;
 
   // Open a cerno:// link once the shots are known.
@@ -164,7 +173,8 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const earlier = useMemo(() => {
     if (!prefs.carryNotes || !shot || !item) return [];
     return shot.versions
-      .filter((v) => v.id && v.version < item.version)
+      .slice(0, shot.versions.indexOf(item))
+      .filter((v) => v.id)
       .reverse()
       .map((v) => ({ label: v.label, notes: (state.notes.get(v.id) ?? []).filter((n) => !n.resolved) }));
   }, [prefs.carryNotes, shot, item, state]);
@@ -310,6 +320,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const poster = useCallback((v: MediaItem) => (v.id && metas[v.id] ? backend.mediaUrl(root, v.id, "poster.jpg") : null), [metas, backend, root]);
   const newList = useCallback(() => setDialog("list"), []);
   const { retry, recheck } = project;
+  const versionFixes = useCorrections({ project, poster, flash });
   const progress = item?.id ? project.progress[item.id] : undefined;
   const title = project.file?.name ?? folderName(root);
 
@@ -372,6 +383,10 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           queue={project.queue}
           checking={project.checking}
           leftOut={project.leftOut}
+          maybe={project.maybe}
+          onSame={versionFixes.same}
+          onDifferent={versionFixes.different}
+          onVersions={versionFixes.edit}
           onRetry={retry}
           onRecheck={recheck}
           ready={ready}
@@ -402,6 +417,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
               setMediaId(v.id);
               setPending([]);
             }}
+            onEditVersions={() => versionFixes.edit(shot)}
             onStatus={(s) => item.id && void project.add({ kind: "status", media: item.id, status: s })}
             onCompare={(mode, other) => setCompare(mode && other ? { mode, other, split: compare?.split ?? 0.5, opacity: compare?.opacity ?? 0.5, offset: compare?.offset ?? 0 } : null)}
             actions={
@@ -424,6 +440,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
                   still={media.still}
                   suite={suite}
                   flash={flash}
+                  onEditVersions={() => versionFixes.edit(shot)}
                   onNewList={newList}
                   onOpenFolder={onOpenFolder}
                   onKeys={() => setDialog("keys")}
@@ -533,6 +550,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           }}
         />
       )}
+      {versionFixes.dialog}
       {dialog === "share" && item && (
         <ShareDialog
           backend={backend}

@@ -1,5 +1,6 @@
 import type { Stroke } from "../types";
 import type { CernoEvent, ShareInfo, Status } from "./events";
+import type { Fix, Fixes } from "./versions";
 
 // Events from every computer's file (and client notes) -> what the review
 // looks like now. Pure. Rules: only an author edits or deletes their own
@@ -62,6 +63,8 @@ export interface ReviewState {
   people: Map<string, Person>;
   /** Every note by id, for replies and links. */
   byId: Map<string, Note>;
+  /** Versions people corrected by hand (lib/versions). */
+  fixes: Fixes;
 }
 
 function later(a: { at: number; id: string }, b: { at: number; id: string }): boolean {
@@ -77,6 +80,8 @@ export function reduce(events: Iterable<CernoEvent>): ReviewState {
   const shares = new Map<string, ShareInfo & { gone?: boolean }>();
   const people = new Map<string, Person & { id: string }>();
   const deleted = new Set<string>();
+  const groups = new Map<string, Fix>();
+  const numbers = new Map<string, string>();
 
   for (const e of all) {
     switch (e.kind) {
@@ -166,6 +171,18 @@ export function reduce(events: Iterable<CernoEvent>): ReviewState {
         if (s) s.gone = true;
         break;
       }
+      // In time order, so the latest correction of each file or name stands. No shot: back to automatic.
+      case "group":
+        for (const item of Array.isArray(e.list?.items) ? e.list.items : []) {
+          if (e.list!.id) groups.set(item, { shot: e.list!.id, name: e.list!.name, by: e.name, at: e.at });
+          else groups.delete(item);
+        }
+        break;
+      case "number":
+        if (!e.media) break;
+        if (e.text) numbers.set(e.media, e.text);
+        else numbers.delete(e.media);
+        break;
       case "profile": {
         const prev = people.get(e.by);
         if (!prev || later(e, prev)) people.set(e.by, { device: e.by, name: e.name, email: e.email, at: e.at, id: e.id });
@@ -187,7 +204,8 @@ export function reduce(events: Iterable<CernoEvent>): ReviewState {
     lists: [...lists.values()].filter((l) => !l.gone).map(({ ev: _ev, gone: _g, ...l }) => l),
     shares: [...shares.values()].filter((s) => !s.gone).map(({ gone: _g, ...s }) => s),
     people: new Map([...people].map(([k, { id: _id, ...v }]) => [k, v])),
-    byId
+    byId,
+    fixes: { groups, numbers }
   };
 }
 

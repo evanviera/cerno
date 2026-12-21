@@ -6,15 +6,16 @@ import type { LeftOut, MediaCheck, MediaItem, MediaMeta, ProxyProgress, Shot } f
 // with them until it's tried again. Verdicts are kept on this computer by
 // content id, so each file is checked once.
 
-const KEY = "cerno:checked";
+/** "2": with running times, since 0.3. Verdicts from before are checked again, once. */
+const KEY = "cerno:checked2";
 /** Plenty for many folders; the oldest go first. */
 const MAX_KEPT = 20_000;
 
 export function loadChecks(): Record<string, MediaCheck> {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, [MediaCheck["verdict"], string?]>;
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, [MediaCheck["verdict"], string?, number?]>;
     const out: Record<string, MediaCheck> = {};
-    for (const [id, [verdict, reason]] of Object.entries(raw)) out[id] = { id, verdict, reason };
+    for (const [id, [verdict, reason, seconds]] of Object.entries(raw)) out[id] = { id, verdict, reason: reason || undefined, seconds };
     return out;
   } catch {
     return {};
@@ -24,13 +25,21 @@ export function loadChecks(): Record<string, MediaCheck> {
 /** Only lasting answers are kept: not "offline" or "missing", which change by themselves. */
 export function saveChecks(checks: Record<string, MediaCheck>): void {
   const keep = Object.values(checks).filter((c) => c.verdict === "ok" || c.verdict === "no-picture" || c.verdict === "unreadable");
-  const raw: Record<string, [string, string?]> = {};
-  for (const c of keep.slice(-MAX_KEPT)) raw[c.id] = c.reason ? [c.verdict, c.reason] : [c.verdict];
+  const raw: Record<string, [string, string?, number?]> = {};
+  for (const c of keep.slice(-MAX_KEPT)) raw[c.id] = c.seconds !== undefined ? [c.verdict, c.reason ?? "", c.seconds] : c.reason ? [c.verdict, c.reason] : [c.verdict];
   try {
     localStorage.setItem(KEY, JSON.stringify(raw));
   } catch {
     // full; checking again next time is fine
   }
+}
+
+/** Running times, as far as they're known: from review copies, else from the check. */
+export function runningTimes(metas: Record<string, MediaMeta>, checks: Record<string, MediaCheck>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const c of Object.values(checks)) if (c.seconds) out[c.id] = c.seconds;
+  for (const m of Object.values(metas)) if (m.kind !== "image") out[m.id] = (m.frames * m.fps[1]) / m.fps[0];
+  return out;
 }
 
 /** A local movie with no review copy yet, and no verdict: it needs checking before it's listed. */

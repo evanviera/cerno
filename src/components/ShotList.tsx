@@ -3,7 +3,8 @@ import type { LeftOut, MediaItem, ProxyProgress, QueuedJob, Shot } from "../type
 import type { ReviewList, ReviewState } from "../lib/state";
 import { statusOf } from "../lib/state.js";
 import { latest } from "../lib/shots.js";
-import { LeftOutList, PrepBar, PrepHeader, prepOf } from "./ShotListParts.js";
+import type { Maybe } from "../lib/versions";
+import { LeftOutList, MaybeList, PrepBar, PrepHeader, prepOf, ShotName } from "./ShotListParts.js";
 
 interface Props {
   title: string;
@@ -13,6 +14,12 @@ interface Props {
   queue: QueuedJob[];
   checking: number;
   leftOut: LeftOut[];
+  /** Pairs that may be one shot, to ask about. */
+  maybe: Maybe[];
+  onSame: (a: Shot, b: Shot) => void;
+  onDifferent: (b: Shot) => void;
+  /** Correct a shot's versions (right-click). */
+  onVersions: (shot: Shot) => void;
   onRetry: (item: MediaItem) => void;
   onRecheck: (item: MediaItem) => void;
   ready: (id: string) => boolean;
@@ -44,6 +51,10 @@ export const ShotList = memo(function ShotList({
   queue,
   checking,
   leftOut,
+  maybe,
+  onSame,
+  onDifferent,
+  onVersions,
   onRetry,
   onRecheck,
   ready,
@@ -110,7 +121,13 @@ export const ShotList = memo(function ShotList({
           return (
             <div key={s.key}>
               {header && <div className="dir-label">{header}</div>}
-              <button className={`shot ${current === s.key ? "is-on" : ""}`} onClick={() => onPick(s, list ? top : undefined)} data-testid="shot" data-shot={s.name}>
+              <button
+                className={`shot ${current === s.key ? "is-on" : ""}`}
+                onClick={() => onPick(s, list ? top : undefined)}
+                onContextMenu={(e) => (e.preventDefault(), onVersions(s))}
+                data-testid="shot"
+                data-shot={s.name}
+              >
                 <span className="shot-thumb">{img ? <img src={img} alt="" draggable={false} /> : <span className="shot-thumb-empty" />}</span>
                 <span className="shot-text">
                   <span className="shot-name" title={top.paths[0]}>
@@ -121,7 +138,7 @@ export const ShotList = memo(function ShotList({
                     ) : (
                       unread(top) && <span className="dot is-unread" title="New notes" />
                     )}
-                    <span className="shot-name-text">{s.name}</span>
+                    <ShotName shot={s} />
                   </span>
                   <span className="shot-meta">
                     <span className={`dot status-${status}`} title={STATUS_LABEL[status]} />
@@ -138,6 +155,7 @@ export const ShotList = memo(function ShotList({
             </div>
           );
         })}
+        <MaybeList maybe={maybe} shots={shots} onPick={(s) => onPick(s, undefined)} onSame={onSame} onDifferent={onDifferent} />
         <LeftOutList leftOut={leftOut} onRetry={onRetry} onRecheck={onRecheck} />
       </div>
     </nav>

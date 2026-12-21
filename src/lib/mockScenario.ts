@@ -3,7 +3,8 @@ import type { FileEntry, MediaCheck, ProxyProgress, QueuedJob } from "../types";
 // For the browser build's tests and screenshots: with localStorage
 // "cerno:mock:scenario" = "pending" (or ?scenario=pending), the demo folder
 // also holds movies with no review copy yet, a sound-only file and a broken
-// one, and a pretend maker works through the line.
+// one, and a pretend maker works through the line. "versions" adds files whose
+// names make versions hard to tell.
 
 const EXTRA: { file: FileEntry; id: string; verdict: MediaCheck["verdict"]; reason?: string }[] = [
   { file: { path: "sh040/sh040_comp_v001.mov", size: 900_000_000, mtime: 1797340000000, local: true }, id: "aa00000000000001", verdict: "ok" },
@@ -13,23 +14,38 @@ const EXTRA: { file: FileEntry; id: string; verdict: MediaCheck["verdict"]; reas
   { file: { path: "sound/broken_v001.mov", size: 1_000, mtime: 1797340000000, local: true }, id: "aa00000000000004", verdict: "unreadable", reason: "moov atom not found" }
 ];
 
+// "versions": delivery folders, a remark after the version, a reel, a copy, and one Cerno isn't sure about (no length: online only).
+const MESSY: { path: string; id: string; seconds?: number; local?: boolean; size?: number }[] = [
+  { path: "delivery/2026-12-18/TE_sh070_comp.v001.mov", id: "bb00000000000001", seconds: 4 },
+  { path: "delivery/2026-12-21/TE_sh070_comp_v002_warmer.mov", id: "bb00000000000002", seconds: 4.2 },
+  { path: "to client/TE_sh070_comp_v002_warmer.mov", id: "bb00000000000002", seconds: 4.2 },
+  { path: "edits/2026-12-14/TwoEmbers_Cut_2026-12-14_v69_COMP_1920x1080.mov", id: "bb00000000000003", seconds: 5400 },
+  { path: "edits/2026-12-15/TwoEmbers_Cut_2026-12-15_v70_COMP_1920x1080_Reel_01_v09.mov", id: "bb00000000000004", seconds: 1440 },
+  { path: "edits/2026-12-15/TwoEmbers_Cut_2026-12-15_v71_COMP_1920x1080.mov", id: "bb00000000000005", seconds: 5520 },
+  { path: "sh080/sh080_anim_v001.mov", id: "bb00000000000006", seconds: 3 },
+  { path: "sh080/sh080_anim_v002_slower.mov", id: "", local: false },
+  { path: "sh080/sh080_performance_v003.mov", id: "bb00000000000007", seconds: 3 }
+];
+
 export function scenario(): string | null {
   if (typeof window === "undefined") return null;
   return new URLSearchParams(window.location.search).get("scenario") ?? localStorage.getItem("cerno:mock:scenario");
 }
 
 export function extraFiles(): FileEntry[] {
+  if (scenario() === "versions") return MESSY.map((m, i) => ({ path: m.path, size: 50_000_000 + parseInt(m.id.slice(-2) || "99", 16), mtime: 1797340000000 + i, local: m.local ?? true }));
   return scenario() === "pending" ? EXTRA.map((e) => e.file) : [];
 }
 
 export function extraIds(): Record<string, string> {
+  if (scenario() === "versions") return Object.fromEntries(MESSY.map((m) => [m.path, m.id]));
   return scenario() === "pending" ? Object.fromEntries(EXTRA.map((e) => [e.file.path, e.id])) : {};
 }
 
 export function mockChecks(items: { id: string; path: string }[]): MediaCheck[] {
   return items.map(({ id }) => {
     const e = EXTRA.find((x) => x.id === id);
-    return { id, verdict: e?.verdict ?? "ok", reason: e?.reason };
+    return { id, verdict: e?.verdict ?? "ok", reason: e?.reason, seconds: MESSY.find((m) => m.id === id)?.seconds };
   });
 }
 

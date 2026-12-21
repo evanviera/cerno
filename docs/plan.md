@@ -73,7 +73,7 @@ Space play/pause, J/K/L shuttle (tap L twice for 2×), ←/→ one frame, Shift+
 - Drawings are stored as vectors in normalized coordinates (0–1 across the frame), so they line up on the proxy, the original and the client viewer.
 
 ### Versions and compare
-- Versions are detected by name: `sh010_anim_v003.mov`, `sh010 v3.mp4`, or files inside a `sh010/` folder sorted by version number. A new version simply appears at the top.
+- Versions are worked out from names, folders and running times (`docs/format.md`, "Shots and versions"), and anyone can correct them. A new version simply appears at the top.
 - Compare: **wipe** (drag the split), **side by side**, **onion skin** (opacity slider), and **difference**. Versions with different frame counts align at frame 1, with an offset you can nudge.
 - Notes from earlier versions can be shown faded on the new one, so you can check each was addressed.
 

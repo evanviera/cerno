@@ -1,0 +1,172 @@
+/* Scenes and reels in names, correcting versions, and the questions at the end of the list. */
+
+/* "Master · Reel 01": the name shortens before its scene or reel does. */
+.shot-name-parts {
+  display: flex;
+  min-width: 0;
+}
+
+.shot-name-parts .shot-name-text {
+  flex: 0 1000 auto;
+  min-width: 3ch;
+}
+
+.shot-part {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.version-edit {
+  flex: none;
+  height: 26px;
+  padding: 0 var(--ui-space-3);
+  color: var(--ui-text-faint);
+  font-size: var(--ui-text-xs);
+  background: none;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+}
+
+/* Narrow windows: it's still in the "⋯" menu, and a right-click away. */
+@media (max-width: 1240px) {
+  .version-edit {
+    display: none;
+  }
+}
+
+.version-edit:hover {
+  color: var(--ui-text-strong);
+  background: var(--ui-surface-hover);
+}
+
+.maybe-name {
+  padding: 0;
+  font-family: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.maybe-name:hover {
+  color: var(--ui-text-strong);
+}
+
+.maybe-of {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Versions of a shot: one row a file, then other shots to combine with. */
+.fix-rows,
+.fix-found {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  margin-top: var(--ui-space-5);
+}
+
+.fix-row {
+  display: flex;
+  gap: var(--ui-space-5);
+  align-items: center;
+  min-width: 0;
+  padding: var(--ui-space-2) 0;
+}
+
+.fix-number {
+  display: flex;
+  flex: none;
+  align-items: center;
+  width: 72px;
+  height: 28px;
+  padding: 0 var(--ui-space-4);
+  color: var(--ui-text-faint);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-xs);
+  background: var(--ui-surface-2);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+}
+
+.fix-number:focus-within {
+  border-color: var(--ui-accent);
+}
+
+.fix-number.is-bad {
+  border-color: var(--ui-danger);
+}
+
+.fix-number input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 0 0 1px;
+  color: var(--ui-text-strong);
+  font: inherit;
+  background: none;
+  border: 0;
+  outline: none;
+}
+
+.fix-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fix-name,
+.fix-facts {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fix-name {
+  color: var(--ui-text-strong);
+  font-size: var(--ui-text-sm);
+}
+
+.fix-facts {
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-xs);
+}
+
+.fix-head {
+  margin: var(--ui-space-7) 0 var(--ui-space-4);
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-xs);
+}
+
+.fix-other {
+  display: flex;
+  gap: var(--ui-space-5);
+  align-items: baseline;
+  width: 100%;
+  min-width: 0;
+  padding: var(--ui-space-3) var(--ui-space-4);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+}
+
+.fix-other .fix-name {
+  flex: 0 1 auto;
+}
+
+.fix-other .fix-facts {
+  flex: 1 0 auto;
+  text-align: right;
+}
+
+.fix-other:hover {
+  background: var(--ui-surface-hover);
+}
