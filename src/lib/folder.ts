@@ -6,7 +6,7 @@ import { bytesToHex, randomBytes } from "@noble/hashes/utils.js";
 // written once by the first computer and then only read.
 
 export const DATA_DIR = "cerno-data";
-export const FORMAT_VERSION = 4;
+export const FORMAT_VERSION = 5;
 
 export const paths = {
   project: `${DATA_DIR}/project.json`,
@@ -83,7 +83,12 @@ Ed25519 public key (hex) and \`sig\` its signature of the id bytes. Lines that f
 Kinds: note { media, frame, frameEnd?, text, drawing? }, reply { target, text }, edit { target, text?, drawing? },
 delete { target }, resolve { target }, reopen { target }, status { media, status: review|changes|approved },
 list { list: { id, name, items: [media ids] } }, unlist { target }, share { share }, unshare { target },
-profile { email? } (name is the event's name).
+group { list: { id: shot key, name, items: [media ids and "name:<trail>"] } } (these files, and later ones with those
+names, belong to that shot; an empty id puts them back to automatic), number { media, text: "12" } (a version's number
+set by hand; empty text for the file's own), profile { email? } (name is the event's name).
+
+Cerno works out versions from names, folders and running times; group and number events are people's corrections and win.
+Files are never renamed or moved for it. A trail is "<folder scope>/<name words>|<scene or reel words>".
 
 Frames are 0-based indexes into the proxy (the source's frames, in order). Drawings are strokes
 { tool: pen|arrow|line|rect|ellipse|text, color, width, points: [[x, y]...], text? } with x and y from 0 to 1

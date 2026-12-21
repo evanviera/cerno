@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FileEntry } from "../../src/types";
-import { buildShots, groupFiles, parseVersion } from "../../src/lib/shots.js";
+import { buildShots, groupFiles } from "../../src/lib/shots.js";
 import { framesToTimecode, parseTimecode, timecodeAt } from "../../src/lib/timecode.js";
 import { newSecret, publicKey, signEvent, verifyEvent, type CernoEvent } from "../../src/lib/events.js";
 import { reduce, statusOf } from "../../src/lib/state.js";
@@ -13,27 +13,6 @@ import { placeFrom } from "../../src/viewer/useShareLink.js";
 const file = (path: string, mtime = 1): FileEntry => ({ path, size: 10, mtime, local: true });
 
 describe("shots", () => {
-  it("reads versions from names", () => {
-    expect(parseVersion("sh010_comp_v003")).toMatchObject({ base: "sh010_comp", version: 3, digits: 3 });
-    expect(parseVersion("sh010_comp")).toMatchObject({ version: null });
-    expect(parseVersion("sh010_comp_v003_review")).toMatchObject({ base: "sh010_comp", version: 3 });
-    expect(parseVersion("v002_sh010")).toMatchObject({ base: "sh010", version: 2 });
-    expect(parseVersion("Cut_20261215_v4")).toMatchObject({ base: "Cut", version: 4 });
-    expect(parseVersion("Cut 261215 v4")).toMatchObject({ base: "Cut", version: 4 });
-  });
-  it("takes the first version and drops dates, so an edit's versions are one shot", () => {
-    const names = [
-      "Sky_PartTwo_Feature_DialogueLed_Master_2026-12-14_v69_COMP_ANIM_1920x1080_Reel_02_07_NewGirlsHovel_Ref_h264.mp4",
-      "Sky_PartTwo_Feature_DialogueLed_Master_2026-12-15_v70_COMP_1920x1080_Reel_01_v09_h264.mp4",
-      "Sky_PartTwo_Feature_DialogueLed_Master_2026-12-15_v71_COMP_1920x1080_h264.mp4",
-      "RP_ref.prproj.mp4"
-    ];
-    const shots = buildShots(names.map((n) => file(`2026-12-15/${n}`)));
-    expect(shots).toHaveLength(2);
-    const master = shots.find((s) => s.name === "Sky_PartTwo_Feature_DialogueLed_Master")!;
-    expect(master.versions.map((v) => v.label)).toEqual(["v69", "v70", "v71"]);
-    expect(shots.find((s) => s.name === "RP_ref.prproj")?.versions[0].label).toBe("v1");
-  });
   it("groups versions into shots and frames into sequences", () => {
     const files = [file("sh010/sh010_v001.mov"), file("sh010/sh010_v002.mov"), ...[1001, 1002, 1003].map((n) => file(`sh020/v004/comp.${n}.exr`)), file("art/key.png")];
     expect(groupFiles(files).find((d) => d.kind === "sequence")?.paths).toHaveLength(3);

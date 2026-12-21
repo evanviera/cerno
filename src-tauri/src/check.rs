@@ -27,6 +27,13 @@ pub struct Verdict {
     pub verdict: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Running time: tells a new version from a different thing (src/lib/versions.ts).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
+}
+
+pub fn seconds_of(p: &ffmpeg::Probe) -> Option<f64> {
+    (p.frames > 0 && p.fps.0 > 0).then(|| p.frames as f64 * p.fps.1 as f64 / p.fps.0 as f64)
 }
 
 pub fn verdict_of(probe: Result<ffmpeg::Probe, String>) -> (&'static str, Option<String>) {
@@ -39,15 +46,20 @@ pub fn verdict_of(probe: Result<ffmpeg::Probe, String>) -> (&'static str, Option
 }
 
 fn check_one(t: &Tools, root: &Path, item: &CheckItem) -> Verdict {
+    let mut seconds = None;
     let (verdict, reason) = match store::safe_join(root, &item.path) {
         Err(e) => ("missing", Some(e)),
         Ok(file) => match std::fs::metadata(&file) {
             Err(_) => ("missing", Some("The file isn't there any more.".into())),
             Ok(m) if crate::scan::online_only(&m) => ("offline", None),
-            Ok(_) => verdict_of(ffmpeg::probe(t, &file)),
+            Ok(_) => {
+                let probe = ffmpeg::probe(t, &file);
+                seconds = probe.as_ref().ok().and_then(seconds_of);
+                verdict_of(probe)
+            }
         },
     };
-    Verdict { id: item.id.clone(), verdict, reason }
+    Verdict { id: item.id.clone(), verdict, reason, seconds }
 }
 
 pub fn check_all(t: &Tools, root: &Path, items: &[CheckItem]) -> Vec<Verdict> {

@@ -114,6 +114,18 @@ Evan, Dec 21: show preparing progress (not just "waiting to prepare"), resizable
 - [x] Frames with drawings as a ZIP (PNG per note, plus notes.csv)
 - [x] Polish: the top bar keeps the name and versions readable at narrow widths; clearer empty and waiting states
 
+## 0.3.0 Versions told from different things
+
+Evan, Dec 21: scanning folders and subfolders has to tell a new version of a file from a new and different one, and people should be able to correct it. Rules: "Shots and versions" in `docs/format.md`. Tried on the names of 380 real files, which 0.2.0 sorted into 343 shots and 0.3.0 into 184.
+
+- [x] Versions found across delivery folders; dates, sizes, codecs and "final" aren't part of a shot's name
+- [x] Reels, scenes and alternate endings are items of their own, named after the cut ("Cut · Reel 01"); a remark on a version stays a version
+- [x] Running times: a one-minute clip isn't a version of a 97-minute cut
+- [x] The same file in several folders is listed once ("1 more copy")
+- [x] Not sure: kept apart, and asked about at the end of the list (Same shot, Different), once for the whole team
+- [x] Edit versions (top bar, right-click, "⋯"): combine with another shot, separate, set the number, back to automatic. Shared through the folder, followed by later versions, and no file is renamed or moved (format 5)
+- [x] `x_v001.png`, `x_v002.png`, `x_v003.png` are three versions, not an image sequence
+
 ## Later
 
 - Fold Snapback in

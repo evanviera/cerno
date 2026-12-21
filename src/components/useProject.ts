@@ -4,9 +4,10 @@ import type { FileEntry, LeftOut, MediaCheck, MediaItem, MediaMeta, ProxyProgres
 import type { CernoEvent, EventBody } from "../lib/events";
 import { parseLines, publicKey, signEvent } from "../lib/events.js";
 import { AGENTS_MD, folderName, newProject, parseProject, paths, type ProjectFile } from "../lib/folder.js";
-import { buildShots, groupFiles } from "../lib/shots.js";
+import { groupFiles } from "../lib/shots.js";
+import { groupVersions, type Maybe } from "../lib/versions.js";
 import { reduce, type ReviewState } from "../lib/state.js";
-import { Eta, loadChecks, saveChecks, splitReviewable } from "../lib/reviewable.js";
+import { Eta, loadChecks, runningTimes, saveChecks, splitReviewable } from "../lib/reviewable.js";
 
 // One open review folder: its shots and versions, proxies, and everyone's
 // notes. Re-reads when the folder changes (a teammate's file synced in).
@@ -16,6 +17,8 @@ export interface Project {
   file: ProjectFile | null;
   /** Only what can be reviewed. */
   shots: Shot[];
+  /** Pairs of shots that may be one: files to ask about. */
+  maybe: Maybe[];
   /** Files in the folder that can't be reviewed (no picture, unreadable, failed), and why. */
   leftOut: LeftOut[];
   /** Movies being checked before they're listed. */
@@ -199,14 +202,15 @@ export function useProject(backend: Backend, root: string, secret: string, name:
       if ((await backend.readText(root, paths.agents)) !== AGENTS_MD) await backend.writeText(root, paths.agents, AGENTS_MD).catch(() => {});
       if (dead) return;
       setFile(p);
-      await rescan();
+      // Corrections to versions are in the notes, so have them for the first list.
+      await Promise.all([readNotes().catch(() => {}), rescan()]);
       await backend.watch(root);
     })().catch((e) => !dead && setError(String(e)));
     return () => {
       dead = true;
       void backend.watch(null);
     };
-  }, [backend, root, rescan]);
+  }, [backend, root, rescan, readNotes]);
 
   // A teammate's notes or a finished proxy arrived.
   useEffect(() => {
@@ -304,10 +308,15 @@ export function useProject(backend: Backend, root: string, secret: string, name:
   );
 
   // Only what can be reviewed is listed (lib/reviewable).
-  const all = useMemo(() => buildShots(files, ids), [files, ids]);
+  const state = useMemo(() => (events.length ? reduce(events) : EMPTY), [events]);
+  // The same corrections keep the same object, so a new note doesn't regroup the folder.
+  const fixStamp = useMemo(() => events.flatMap((e) => (e.kind === "group" || e.kind === "number" ? [e.id] : [])).sort().join(), [events]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const fixes = useMemo(() => state.fixes, [fixStamp]);
+  const times = useMemo(() => runningTimes(metas, checks), [metas, checks]);
+  const { shots: all, maybe } = useMemo(() => groupVersions(groupFiles(files), ids, times, fixes), [files, ids, times, fixes]);
   const split = useMemo(() => splitReviewable(all, metas, checks, progress, !checkOff), [all, metas, checks, progress, checkOff]);
   const { shots, leftOut, checking } = split;
-  const state = useMemo(() => (events.length ? reduce(events) : EMPTY), [events]);
 
   const add = useCallback(
     async (body: EventBody) => {
@@ -340,5 +349,5 @@ export function useProject(backend: Backend, root: string, secret: string, name:
     [backend, root, shots]
   );
 
-  return { root, file, shots, leftOut, checking, queue, prioritize, recheck, metas, progress, events, state, me, loading, error, add, addClient, rescan, makeSequence, downloads, download, retry };
+  return { root, file, shots, maybe, leftOut, checking, queue, prioritize, recheck, metas, progress, events, state, me, loading, error, add, addClient, rescan, makeSequence, downloads, download, retry };
 }

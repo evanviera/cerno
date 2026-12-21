@@ -26,7 +26,29 @@ The AGENTS.md that Cerno writes into every `cerno-data/` folder is the reference
 
 ### Shots and versions
 
-`src/lib/shots.ts` groups files by name. `sh010_anim_v003.mov`, `sh010 anim v3.mp4` and `sh010_anim.v003.mov` are all version 3 of shot `sh010_anim` (in the same folder). The first version in a name counts and the rest of the name is a note about that version, and dates (`2026-12-15`, `20261215`, `261215`) aren't part of the shot: `Cut_2026-12-14_v69_reel2.mp4` and `Cut_2026-12-15_v70_Reel_01_v09.mp4` are versions 69 and 70 of shot `Cut`. Labels keep the name's own digits (`v69`, `v003`). Numbered images in one folder (`comp.0001.png` … `comp.0120.png`) make one image sequence; a sequence in a `v003/` folder takes its version from the folder. A file with no version in its name is v1 of its own shot. EXR files are listed, but ffmpeg's color handling for them is basic (no OCIO).
+Nothing in the folder says which files are versions of one shot, so Cerno works it out, on each computer, from three things: the name, the folders and the running time. Names are read in `src/lib/names.ts`, files are grouped in `src/lib/versions.ts` (`groupFiles` in `src/lib/shots.ts` first gathers image sequences), and `tests/unit/versions.test.ts` has an example of every rule.
+
+**The name.** `sh010_anim_v003.mov`, `sh010 anim v3.mp4` and `sh010_anim.v003.mov` are all version 3 of `sh010_anim`. The first version in a name counts. Dates (`2026-12-15`, `20261215`, `261215`), sizes, codecs, `final`, `approved` and the like aren't part of the shot. A second number makes a point version (`v70_Reel_01_v09` is 70.9 of that reel). Labels keep the name's own digits (`v69`, `v003`).
+
+**Words after the version** (`v56_Harbor`, `v004_brighter`, `v70_Reel_01`) are either a remark on that version or a different thing:
+
+- A reel, part, episode, scene or shot number is always its own item: `Cut · Reel 01`.
+- If another file has the same version (`v55`, `v55_ENDING_B`), it's its own item, unless the two run exactly as long.
+- Otherwise the running times decide: about as long as the versions next to it is a remark, anything else is its own item.
+- No running time yet (an online-only file): its own item, and Cerno asks ("1 file might be a new version").
+
+**The folders.** The same name in another folder is the same shot, so versions are found across delivery folders (`2026-12-18/`, `to client/`, `batch 012/`). Folders keep files apart when they name another shot or episode (`ep101/sh010_comp`, `ep102/sh010_comp`), another department the name doesn't mention (`sh010/anim/`, `sh010/comp/`), or when the name alone says too little (`sh010/comp_v001`, `sh020/comp_v001`). A `v003/` folder gives its version to what's inside. When two shots end up with the same name, the folder that tells them apart is added to it (`sh010_comp · ep101`).
+
+**The running time.** A clip less than a quarter as long as the cut, and at least a minute shorter, isn't a version of it, whatever its name: it's listed as `Cut · clip`.
+
+**Copies.** The same file (same content id) in several places is listed once, unless the names give two different shots. **Dates** stand in for versions when there are no numbers (`Trailer_240624`, `Trailer_240628`), and screen recordings are never versions of each other. Numbered images (`comp.0001.png` … `comp.0120.png`) make one sequence when the numbers follow on; `key_v001.png`, `key_v002.png` are versions. EXR files are listed, but ffmpeg's color handling for them is basic (no OCIO).
+
+**Corrections** (format 5) are events, so the whole team gets them, and they always win over the rules. Files are never renamed or moved for them.
+
+- `group { list: { id, name, items } }`: these files belong to shot `id`. An item is a media id, or `name:<trail>` for every file named that way, now and later. A media id beats a trail; the latest event about an item stands; an empty `id` puts the items back to automatic. An `id` starting with `own:` is a shot someone made by separating a file, and `name` is what it's called.
+- `number { media, text }`: this version's number, `12` or `12.2`; empty for the one in its name.
+
+A trail is `<folder scope>/<name words>|<words after the version>`, for example `/sh010_anim|brighter`. Apps before 0.3 ignore both events and group files their own way; notes, statuses and lists aren't affected, because they're about the file's content id, not its shot.
 
 ### Content ids
 

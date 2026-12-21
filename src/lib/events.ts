@@ -20,9 +20,11 @@ export type Kind =
   | "unlist"
   | "share" // a client link was made (keeps the key, so the team can follow its notes)
   | "unshare"
+  | "group" // which shot files belong to, set by hand (list: { id: shot key, name, items: media ids and "name:" trails })
+  | "number" // a version's number, set by hand (text: "12"; "" for the file's own)
   | "profile"; // this computer's person: name, verified email
 
-export const KINDS: readonly Kind[] = ["note", "reply", "edit", "delete", "resolve", "reopen", "status", "list", "unlist", "share", "unshare", "profile"];
+export const KINDS: readonly Kind[] = ["note", "reply", "edit", "delete", "resolve", "reopen", "status", "list", "unlist", "share", "unshare", "group", "number", "profile"];
 
 export type Status = "review" | "changes" | "approved";
 export const STATUSES: readonly Status[] = ["review", "changes", "approved"];

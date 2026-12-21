@@ -23,13 +23,14 @@ interface Props {
   still: HTMLImageElement | null;
   suite: Suite;
   flash: (t: string) => void;
+  onEditVersions: () => void;
   onNewList: () => void;
   onOpenFolder: () => void;
   onKeys: () => void;
   onSettings: () => void;
 }
 
-export function MoreMenu({ backend, root, project, item, shot, list, frame, notes, activeNote, player, still, suite, flash, onNewList, onOpenFolder, onKeys, onSettings }: Props) {
+export function MoreMenu({ backend, root, project, item, shot, list, frame, notes, activeNote, player, still, suite, flash, onEditVersions, onNewList, onOpenFolder, onKeys, onSettings }: Props) {
   const { state } = project;
   return (
     <Menu label="⋯" testId="more">
@@ -60,6 +61,9 @@ export function MoreMenu({ backend, root, project, item, shot, list, frame, note
           ))}
           <button className="menu-item" onClick={() => (onNewList(), close())}>
             New review list…
+          </button>
+          <button className="menu-item" onClick={() => (onEditVersions(), close())}>
+            Edit versions…
           </button>
           <div className="menu-sep" />
           <ExportMenu backend={backend} project={project} list={list} close={close} flash={flash} />

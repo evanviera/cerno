@@ -4,6 +4,7 @@ import type { Status } from "../lib/events";
 import type { StatusMark } from "../lib/state";
 import type { CompareMode } from "./Viewer";
 import { STATUS_LABEL } from "./ShotList.js";
+import { ShotName } from "./ShotListParts.js";
 import { hint } from "../lib/keymap.js";
 
 export function Menu({ label, children, className, testId }: { label: ReactNode; children: (close: () => void) => ReactNode; className?: string; testId?: string }) {
@@ -33,6 +34,8 @@ interface Props {
   compare: CompareMode | null;
   compareWith: string | null;
   onVersion: (item: MediaItem) => void;
+  /** Correct what counts as a version (not in a client link). */
+  onEditVersions?: () => void;
   onStatus: (s: Status) => void;
   onCompare: (mode: CompareMode | null, other?: string) => void;
   /** Every shot, to compare with any item in the folder. */
@@ -41,7 +44,7 @@ interface Props {
   actions: ReactNode;
 }
 
-export function TopBar({ shot, item, status, mark, compare, compareWith, onVersion, onStatus, onCompare, allShots, ready, actions }: Props) {
+export function TopBar({ shot, item, status, mark, compare, compareWith, onVersion, onEditVersions, onStatus, onCompare, allShots, ready, actions }: Props) {
   const others = shot.versions.filter((v) => v.id && v.id !== item.id);
   // Other shots' items that play, newest version first.
   const elsewhere = allShots
@@ -60,24 +63,32 @@ export function TopBar({ shot, item, status, mark, compare, compareWith, onVersi
   return (
     <header className="top-bar">
       <div className="top-title">
-        <span className="top-shot" data-testid="shot-title">
-          {shot.name}
-        </span>
-        <div className="versions" ref={tabs} role="tablist" aria-label="Versions">
-          {shot.versions.map((v) => (
-            <button
-              key={v.id || v.name}
-              role="tab"
-              aria-selected={v.id === item.id}
-              className={`version ${v.id === item.id ? "is-on" : ""} ${v.id === compareWith ? "is-compare" : ""}`}
-              data-testid="version"
-              onClick={() => onVersion(v)}
-              title={v.name}
-            >
-              {v.label}
-            </button>
-          ))}
+        <div className="top-names">
+          <span className="top-shot" data-testid="shot-title">
+            <ShotName shot={shot} />
+          </span>
+          <div className="versions" ref={tabs} role="tablist" aria-label="Versions">
+            {shot.versions.map((v) => (
+              <button
+                key={v.id || v.name}
+                role="tab"
+                aria-selected={v.id === item.id}
+                className={`version ${v.id === item.id ? "is-on" : ""} ${v.id === compareWith ? "is-compare" : ""}`}
+                data-testid="version"
+                onClick={() => onVersion(v)}
+                onContextMenu={(e) => onEditVersions && (e.preventDefault(), onEditVersions())}
+                title={v.name}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
         </div>
+        {onEditVersions && (
+          <button className="version-edit" data-testid="edit-versions" title="Combine, separate or renumber versions" onClick={onEditVersions}>
+            Edit versions
+          </button>
+        )}
       </div>
       <div className="top-actions">
         <Menu

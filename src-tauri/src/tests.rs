@@ -375,7 +375,10 @@ fn makes_review_copies() {
         .iter()
         .map(|(id, path)| check::CheckItem { id: id.to_string(), path: path.to_string() })
         .collect();
-    let got: Vec<(String, &str)> = check::check_all(t, r, &items).into_iter().map(|v| (v.id, v.verdict)).collect();
+    let checked = check::check_all(t, r, &items);
+    assert!(checked[0].seconds.is_some_and(|s| s > 0.5 && s < 60.0), "running time: {:?}", checked[0].seconds);
+    assert_eq!(checked[1].seconds, None);
+    let got: Vec<(String, &str)> = checked.into_iter().map(|v| (v.id, v.verdict)).collect();
     assert_eq!(got, vec![("a".into(), "ok"), ("b".into(), "no-picture"), ("c".into(), "unreadable"), ("d".into(), "missing"), ("e".into(), "ok")]);
 }
 
@@ -402,6 +405,9 @@ fn waveform_peaks() {
 
 #[test]
 fn verdicts() {
+    let timed = ffmpeg::Probe { frames: 48, fps: (24, 1), ..Default::default() };
+    assert_eq!(check::seconds_of(&timed), Some(2.0));
+    assert_eq!(check::seconds_of(&ffmpeg::Probe::default()), None);
     let probe = |w, h| Ok(ffmpeg::Probe { width: w, height: h, ..Default::default() });
     assert_eq!(check::verdict_of(probe(1920, 1080)).0, "ok");
     assert_eq!(check::verdict_of(probe(0, 0)).0, "no-picture");

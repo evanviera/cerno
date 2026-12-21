@@ -30,15 +30,33 @@ export interface MediaItem {
   size: number;
   mtime: number;
   local: boolean;
+  /** The same file in other folders. */
+  copies?: string[];
+  /** What later versions of this file are recognized by (lib/versions). */
+  trail?: string;
+  /** Running time, once it's known. */
+  seconds?: number;
+  /** Its number as typed ("3", "70.9"); empty when there's none. */
+  number?: string;
+  /** Its number was set by hand. */
+  numbered?: boolean;
+  /** Who put it in this shot by hand. */
+  fixedBy?: string;
 }
 
 export interface Shot {
   key: string;
+  /** "sh010_comp", "Master · Reel 01". */
   name: string;
-  /** Folder it's in, relative ("" for the top). */
+  /** With a part: the name without it, and the part ("Master" and "Reel 01"). */
+  base?: string;
+  part?: string;
+  /** Folder its latest version is in, relative ("" for the top). */
   dir: string;
   /** Oldest first. */
   versions: MediaItem[];
+  /** Someone corrected it, or one of its versions, by hand. */
+  fixed?: boolean;
 }
 
 /** What the proxy maker learned about a source (cerno-data/media/<id>/meta.json). */
@@ -93,6 +111,8 @@ export interface MediaCheck {
   id: string;
   verdict: Verdict;
   reason?: string;
+  /** Running time, for telling versions from different things. */
+  seconds?: number;
 }
 
 /** A job in line for review copies, first first. */
