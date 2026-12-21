@@ -1,5 +1,5 @@
 import { makeAudio, type AudioInput, type AudioOut } from "./audio.js";
-import type { ByteSource } from "./bytes";
+import { buffered, type Buffered, type ByteSource } from "./bytes.js";
 import { demux } from "./demux.js";
 import { FrameSource } from "./frames.js";
 
@@ -8,6 +8,10 @@ import { FrameSource } from "./frames.js";
 // it shows the newest decoded frame at or before where the clock says it
 // should be, so a slow decoder drops frames instead of drifting out of sync
 // (that matters in a live session). Paused, it always lands on the exact frame.
+// While the playhead is dragged it shows whatever is quickest (a frame already
+// decoded, else the scrub copy's frame), every time one lands, and the exact
+// full frame once the pointer rests. Both copies are buffered in memory
+// around the playhead (bytes.ts), which is what the timeline's buffer shows.
 
 export interface PlayerSources {
   review: ByteSource;
@@ -33,6 +37,12 @@ export interface PlayerState {
 
 type Listener = (s: PlayerState) => void;
 
+/** Bytes of each copy kept in memory around the playhead. */
+const REVIEW_BUFFER = 192 << 20;
+const SCRUB_BUFFER = 256 << 20;
+/** How long the pointer rests on a frame, mid-drag, before the full frame is decoded. */
+const SETTLE_MS = 90;
+
 export class Player {
   readonly count: number;
   readonly fps: number;
@@ -49,36 +59,80 @@ export class Player {
   private f0 = 0;
   private shown: ImageBitmap | null = null;
   private seekToken = 0;
+  /** Every request to show a frame gets a number; a drag result shows only if nothing newer is on screen. */
+  private asked = 0;
+  private onScreen = 0;
+  private settle: ReturnType<typeof setTimeout> | null = null;
+  private buffers: Buffered[] = [];
+  private bufferListeners = new Set<() => void>();
   /** The frame asked for last (state.frame is the one on screen). */
   private target = 0;
   state: PlayerState = { frame: 0, playing: false, rate: 1, loop: null, looping: true, muted: false, scrubbing: false };
   /** Called with the bitmap to draw whenever the picture changes. */
   onPicture: ((bmp: ImageBitmap) => void) | null = null;
 
-  private constructor(full: FrameSource, scrub: FrameSource | null, fps: number) {
+  private constructor(full: FrameSource, scrub: FrameSource | null, fps: number, buffers: Buffered[]) {
     this.full = full;
     this.scrub = scrub;
+    this.buffers = buffers;
+    buffers.forEach((b) => this.watch(b));
     this.count = full.count;
     this.fps = fps;
     this.width = full.width;
     this.height = full.height;
   }
 
-  static async load(src: PlayerSources, opts: { maxFrames?: number } = {}): Promise<Player> {
-    const track = await demux(src.review);
-    if (!(await FrameSource.supported(track))) throw new Error(`This computer can't decode ${track.codec}`);
-    const full = new FrameSource(track, { maxFrames: opts.maxFrames });
-    let scrub: FrameSource | null = null;
-    if (src.scrub) {
-      try {
-        const st = await demux(src.scrub);
-        if (st.count === track.count && (await FrameSource.supported(st))) scrub = new FrameSource(st, { maxFrames: 400 });
-      } catch {
-        scrub = null;
-      }
+  private watch(b: Buffered) {
+    b.onChange = () => this.bufferListeners.forEach((l) => l());
+  }
+
+  /** `lean`: a second copy on screen (compare), with smaller buffers. */
+  static async load(src: PlayerSources, opts: { maxFrames?: number; lean?: boolean } = {}): Promise<Player> {
+    const share = opts.lean ? 4 : 1;
+    const review = buffered(src.review, REVIEW_BUFFER / share);
+    const buffers = [review];
+    try {
+      const track = await demux(review);
+      if (!(await FrameSource.supported(track))) throw new Error(`This computer can't decode ${track.codec}`);
+      const full = new FrameSource(track, { maxFrames: opts.maxFrames });
+      const small = src.scrub ? await openScrub(src.scrub, track.count, SCRUB_BUFFER / share) : null;
+      if (small) buffers.push(small.bytes);
+      const fps = src.fps[1] ? src.fps[0] / src.fps[1] : track.fps;
+      const player = new Player(full, small?.frames ?? null, fps, buffers);
+      player.lean = share;
+      return await Player.start(player, src);
+    } catch (e) {
+      buffers.forEach((b) => b.close());
+      throw e;
     }
-    const fps = src.fps[1] ? src.fps[0] / src.fps[1] : track.fps;
-    const player = new Player(full, scrub, fps);
+  }
+
+  private lean = 1;
+
+  /** True once the small all-intra copy is in use for dragging. */
+  get hasScrub(): boolean {
+    return !!this.scrub;
+  }
+
+  /** A scrub copy that arrived after loading (made for an older item while it was open). */
+  async attachScrub(src: ByteSource): Promise<boolean> {
+    if (this.scrub || this.dead) return false;
+    const small = await openScrub(src, this.count, SCRUB_BUFFER / this.lean);
+    if (!small) return false;
+    if (this.scrub || this.dead) {
+      small.frames.close();
+      small.bytes.close();
+      return false;
+    }
+    this.scrub = small.frames;
+    this.buffers[1] = small.bytes;
+    this.watch(small.bytes);
+    this.focusAt(this.target);
+    this.bufferListeners.forEach((l) => l());
+    return true;
+  }
+
+  private static async start(player: Player, src: PlayerSources): Promise<Player> {
     if (src.audio) void player.loadAudio(src.audio);
     await player.seek(0);
     return player;
@@ -122,12 +176,26 @@ export class Player {
     return this.full.peek(this.state.frame) ?? this.scrub?.peek(this.state.frame) ?? this.shown;
   }
 
-  /** Go to a frame exactly. While dragging, pass `drag` so the scrub frame shows first. */
+  /** Keep the buffers filling around frame f. */
+  private focusAt(f: number) {
+    this.full.focus = f;
+    this.buffers[0]?.focusAt(this.full.byteAt(f));
+    if (this.scrub) {
+      this.scrub.focus = f;
+      this.buffers[1]?.focusAt(this.scrub.byteAt(f));
+    }
+  }
+
+  /** Go to a frame exactly. While dragging, pass `drag`: the quickest picture shows first. */
   async seek(frame: number, drag = false): Promise<void> {
     const f = this.clamp(frame);
+    if (drag) return this.dragTo(f);
+    if (this.settle) clearTimeout(this.settle);
+    this.settle = null;
     const token = ++this.seekToken;
+    const asked = ++this.asked;
     this.target = f;
-    this.full.focus = f;
+    this.focusAt(f);
     if (this.state.playing) {
       this.f0 = f;
       this.t0 = performance.now();
@@ -135,23 +203,64 @@ export class Player {
     }
     const ready = this.full.peek(f);
     if (ready) {
-      this.show(ready, f, false);
+      this.showAsked(asked, ready, f, false);
       return;
     }
-    if (this.scrub) {
-      this.scrub.focus = f;
-      const small = this.scrub.peek(f) ?? (drag ? await this.scrub.frame(f) : null);
-      if (token !== this.seekToken) return;
-      if (small) this.show(small, f, true);
-      if (drag) {
-        // the full frame lands a moment later, unless the playhead moved on
-        void this.full.frame(f).then((bmp) => token === this.seekToken && this.show(bmp, f, false));
-        return;
-      }
-    }
-    const bmp = await this.full.frame(f);
+    const small = this.scrub?.peek(f);
+    if (small) this.showAsked(asked, small, f, true);
+    const bmp = await this.full.frame(f).catch(() => null);
     if (token !== this.seekToken) return;
-    this.show(bmp, f, false);
+    this.showAsked(asked, bmp, f, false);
+  }
+
+  /**
+   * One step of a drag. Whatever lands first is shown, as long as nothing
+   * newer is on screen, so the picture keeps up with the pointer instead of
+   * waiting for it to stop. The full frame follows when the pointer rests.
+   */
+  private dragTo(f: number) {
+    const asked = ++this.asked;
+    ++this.seekToken;
+    this.target = f;
+    this.focusAt(f);
+    if (this.state.playing) {
+      this.f0 = f;
+      this.t0 = performance.now();
+      this.restartAudio();
+    }
+    if (this.settle) clearTimeout(this.settle);
+    this.settle = setTimeout(() => {
+      this.settle = null;
+      if (this.target === f) void this.seek(f);
+    }, SETTLE_MS);
+    const ready = this.full.peek(f) ?? null;
+    if (ready) return this.showAsked(asked, ready, f, false);
+    const small = this.scrub?.peek(f) ?? null;
+    if (small) return this.showAsked(asked, small, f, true);
+    const from = this.scrub ?? this.full;
+    void from
+      .frame(f)
+      .then((bmp) => bmp && this.showAsked(asked, bmp, f, from === this.scrub))
+      .catch(() => {});
+  }
+
+  private showAsked(asked: number, bmp: ImageBitmap | null, f: number, small: boolean) {
+    if (this.dead || asked < this.onScreen) return;
+    this.onScreen = asked;
+    this.show(bmp, f, small);
+  }
+
+  /** Frames held in memory, ready to scrub, as [first, last] runs. */
+  bufferedFrames(): [number, number][] {
+    const src = this.scrub ? this.buffers[1] : this.buffers[0];
+    const frames = this.scrub ?? this.full;
+    return src ? frames.framesIn(src.held()) : [];
+  }
+
+  /** Called (a few times a second at most) while the buffer grows. */
+  onBuffer(fn: () => void): () => void {
+    this.bufferListeners.add(fn);
+    return () => this.bufferListeners.delete(fn);
   }
 
   /** Show `frame` once it's decoded, without cancelling other work (the second version in compare). */
@@ -172,7 +281,10 @@ export class Player {
   /** Step from the frame asked for last, so quick presses add up while frames decode. */
   step(delta: number) {
     if (this.state.playing) this.pause();
-    return this.seek(this.target + delta);
+    const done = this.seek(this.target + delta);
+    // Held arrow keys cross into the next GOP without waiting for it.
+    this.full.prefetch(this.target, delta < 0 ? -1 : 1, 1);
+    return done;
   }
 
   play(rate = this.state.rate || 1) {
@@ -183,6 +295,8 @@ export class Player {
     if (rate < 0 && start <= (loop?.in ?? 0)) start = loop?.out ?? this.count - 1;
     this.f0 = start;
     this.t0 = performance.now();
+    // Drag results still on their way are older than what plays now.
+    this.onScreen = ++this.asked;
     this.emit({ playing: true, rate });
     this.restartAudio();
     cancelAnimationFrame(this.raf);
@@ -271,7 +385,7 @@ export class Player {
       }
     }
     target = this.clamp(target);
-    this.full.focus = target;
+    this.focusAt(target);
     this.full.prefetch(target, rate > 0 ? 1 : -1, Math.abs(rate) > 1.5 ? 4 : 2);
     // The newest ready frame at or before the target (or after, in reverse).
     let shown: ImageBitmap | null = null;
@@ -309,6 +423,9 @@ export class Player {
   destroy() {
     this.dead = true;
     cancelAnimationFrame(this.raf);
+    if (this.settle) clearTimeout(this.settle);
+    this.buffers.forEach((b) => b.close());
+    this.bufferListeners.clear();
     this.audio?.destroy();
     this.audio = null;
     this.full.close();
@@ -316,4 +433,17 @@ export class Player {
     this.listeners.clear();
     this.onPicture = null;
   }
+}
+
+/** The scrub copy, if it matches the review copy frame for frame and this computer can decode it. */
+async function openScrub(src: ByteSource, count: number, budget: number): Promise<{ frames: FrameSource; bytes: Buffered } | null> {
+  const bytes = buffered(src, budget);
+  try {
+    const track = await demux(bytes);
+    if (track.count === count && (await FrameSource.supported(track))) return { frames: new FrameSource(track, { maxFrames: 240 }), bytes };
+  } catch {
+    // an unreadable scrub copy: drag from the review copy
+  }
+  bytes.close();
+  return null;
 }

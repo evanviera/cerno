@@ -92,8 +92,14 @@ pub fn review_kbps(width: u32, height: u32, fps: f64) -> u32 {
     kbps(width, height, fps, 0.2, 2_500, 40_000)
 }
 
+/// 640 px copies at 0.4 bits a pixel; the 384 px ones of long cuts at 0.3
+/// (about 0.6 Mbit/s, 430 MB for a 97-minute cut).
 pub fn scrub_kbps(width: u32, height: u32, fps: f64) -> u32 {
-    kbps(width, height, fps, 0.4, 800, 8_000)
+    if width > 400 {
+        kbps(width, height, fps, 0.4, 800, 8_000)
+    } else {
+        kbps(width, height, fps, 0.3, 300, 4_000)
+    }
 }
 
 fn kbps(width: u32, height: u32, fps: f64, bpp: f64, lo: u32, hi: u32) -> u32 {
@@ -191,6 +197,9 @@ pub fn tools() -> Result<&'static Tools, String> {
         .map_err(Clone::clone)
 }
 
+/// A "movie" with no picture (sound only, or not a movie at all): left out of the list.
+pub const NO_PICTURE: &str = "This file has no picture Cerno can read.";
+
 /// What ffprobe says about a file's first video stream (and whether it has sound).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Probe {
@@ -234,7 +243,7 @@ pub fn probe(t: &Tools, file: &Path) -> Result<Probe, String> {
         return Err(first_line(&out.stderr, "ffprobe couldn't read this file."));
     }
     let json: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
-    parse_probe(&json).ok_or_else(|| "This file has no picture Cerno can read.".into())
+    parse_probe(&json).ok_or_else(|| NO_PICTURE.into())
 }
 
 /// Exact frame count of a made file (reads the packets, decodes nothing).

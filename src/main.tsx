@@ -8,3 +8,6 @@ createRoot(document.getElementById("root")!).render(
     <App />
   </React.StrictMode>
 );
+
+// A scrub benchmark build for a real machine (src/selftest/run.ts); empty, and gone, in every other build.
+if (__SELFTEST__) void import("./selftest/run.js").then((m) => m.run(__SELFTEST__));

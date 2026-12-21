@@ -74,6 +74,17 @@ What the first try on the Mac Studio found, with a folder of feature cuts on Goo
 - [x] Player: a frame the decoder never hands back can't stall the queue; a new item shows as loading at once (keys never step the last one); end-to-end tests pass in WebKit and in Chromium on a Mac
 - [ ] Client links for feature-length cuts: the service serves a file by part (or byte range) and accepts audio.m4a, the viewer reads a GOP at a time and streams sound (then drop the 2 GB per-file cap)
 
+## 0.1.2 Smooth scrubbing
+
+Evan, after 0.1.1: scrubbing is a slog; only movies and images belong in the list.
+
+- [x] Dragging shows a new picture every time one is decoded, newest wins (0.1.1 threw away every frame the pointer had already passed, so the picture froze until the pointer stopped); the exact frame follows 90 ms after the pointer rests
+- [x] Both copies buffered in memory around the playhead (1 MiB pieces, nearest first, two thirds ahead), shown on the timeline; held arrow keys decode the next GOP early
+- [x] A scrub copy for every movie: 384 px past 20 minutes; copies made without one get it from the review copy, and an open item starts using it
+- [x] Anamorphic sources (HDV) keep their shape
+- [x] The list skips app folders (Premiere previews and auto-saves, Avid MediaFiles, Resolve caches, FCP libraries) and sound-only files, and shows each item's file type
+- [x] A scrub benchmark through the real UI (`src/selftest/`): an e2e test, and a selftest build for real folders on a real machine
+
 ## Later
 
 - Fold Snapback in

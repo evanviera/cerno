@@ -86,7 +86,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const otherItem = compare ? shot?.versions.find((v) => v.id === compare.other) ?? null : null;
   const otherMeta = otherItem ? metas[otherItem.id] ?? null : null;
   const otherLoader: MediaLoader | null = useMemo(
-    () => (otherItem && otherMeta ? { key: `cmp:${otherItem.id}`, meta: { ...otherMeta, hasAudio: false }, bytes: (f) => backend.readMedia(root, otherItem.id, f), source: (f) => backend.mediaSource(root, otherItem.id, f), imageUrl: async (f) => backend.mediaUrl(root, otherItem.id, f), maxFrames: 36 } : null),
+    () => (otherItem && otherMeta ? { key: `cmp:${otherItem.id}`, meta: { ...otherMeta, hasAudio: false }, bytes: (f) => backend.readMedia(root, otherItem.id, f), source: (f) => backend.mediaSource(root, otherItem.id, f), imageUrl: async (f) => backend.mediaUrl(root, otherItem.id, f), maxFrames: 36, lean: true } : null),
     [backend, root, otherItem?.id, otherMeta]
   );
   const otherMedia = useMedia(otherLoader);

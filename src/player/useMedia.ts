@@ -20,6 +20,8 @@ export interface MediaLoader {
   /** URL for an image file ("still.jpg"). */
   imageUrl(file: string): Promise<string | null>;
   maxFrames?: number;
+  /** A second copy on screen (compare): smaller buffers. */
+  lean?: boolean;
 }
 
 export interface LoadedMedia {
@@ -63,7 +65,7 @@ export function useMedia(loader: MediaLoader | null): LoadedMedia {
       };
       const [review, scrub] = await Promise.all([open("review.mp4"), meta.scrub === false ? null : open("scrub.mp4")]);
       if (!review) throw new Error("The review copy isn't here yet. It may still be syncing.");
-      player = await Player.load({ review, scrub, fps: meta.fps, frames: meta.frames, audio: meta.hasAudio ? await audioFor(loader, review) : null }, { maxFrames: loader.maxFrames });
+      player = await Player.load({ review, scrub, fps: meta.fps, frames: meta.frames, audio: meta.hasAudio ? await audioFor(loader, review) : null }, { maxFrames: loader.maxFrames, lean: loader.lean });
       if (dead) {
         player.destroy();
         return;
@@ -78,6 +80,21 @@ export function useMedia(loader: MediaLoader | null): LoadedMedia {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
+  // An item opened before its scrub copy was made: use it once meta.json says it's there.
+  const wantScrub = !!loader && loader.meta.kind !== "image" && loader.meta.scrub !== false;
+  useEffect(() => {
+    const player = media.key === key ? media.player : null;
+    if (!player || !loader || !wantScrub || player.hasScrub) return;
+    let dead = false;
+    void (async () => {
+      const src = loader.source ? await loader.source("scrub.mp4") : await loader.bytes("scrub.mp4").then((b) => (b ? memorySource(b) : null));
+      if (src && !dead) await player.attachScrub(src);
+    })().catch(() => {});
+    return () => {
+      dead = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [media.player, wantScrub]);
   // On the render where the item changes, the effect hasn't run yet: show it
   // as loading rather than the last item's player (keys would step that one).
   return media.key === key ? media : { ...blank(key), loading: !!loader };
@@ -99,4 +116,19 @@ async function audioFor(loader: MediaLoader, review: ByteSource): Promise<AudioI
     return { kind: "stream", url: URL.createObjectURL(new Blob([bytes as BlobPart], { type: own ? "audio/mp4" : "video/mp4" })) };
   }
   return { kind: "buffer", data: own ?? (await review.read(0, review.size)).slice().buffer };
+}
+
+/** The frames a player holds in memory, ready to scrub (the timeline's buffer). */
+export function useBuffered(player: Player | null): [number, number][] {
+  const [ranges, setRanges] = useState<[number, number][]>([]);
+  useEffect(() => {
+    if (!player) {
+      setRanges([]);
+      return;
+    }
+    const update = () => setRanges(player.bufferedFrames());
+    update();
+    return player.onBuffer(update);
+  }, [player]);
+  return ranges;
 }

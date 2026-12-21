@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { MediaMeta, Stroke } from "../types";
-import type { LoadedMedia } from "../player/useMedia";
+import { useBuffered, type LoadedMedia } from "../player/useMedia.js";
 import type { PlayerState } from "../player/player";
 import type { Note } from "../lib/state";
 import { drawingsAt } from "../lib/state.js";
@@ -58,6 +58,7 @@ export function Viewer(props: Props) {
   const { media, meta, state, notes, activeNote, pending, tool, color, width, hold, ghost, strip, compare, live } = props;
   const frame = state?.frame ?? 0;
   useFollow(media, compare?.media ?? null, frame, compare?.offset ?? 0);
+  const buffer = useBuffered(media.player);
   const [rect, setRect] = useState<Rect | null>(null);
 
   const shown = drawingsAt(notes, frame, hold);
@@ -131,7 +132,7 @@ export function Viewer(props: Props) {
       <div className="stage" data-testid="stage">
         {stage}
       </div>
-      {meta.frames > 1 && <Timeline meta={meta} frame={frame} loop={state?.loop ?? null} ticks={ticks} strip={strip} others={live?.others} onSeek={props.onSeek} onTick={props.onTick} />}
+      {meta.frames > 1 && <Timeline meta={meta} frame={frame} loop={state?.loop ?? null} ticks={ticks} strip={strip} buffered={buffer} others={live?.others} onSeek={props.onSeek} onTick={props.onTick} />}
     </div>
   );
 }

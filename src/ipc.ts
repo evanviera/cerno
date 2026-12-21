@@ -4,7 +4,8 @@ import { mockBackend } from "./lib/mockBackend.js";
 
 export interface ProxyJob {
   id: string;
-  kind: MediaKind;
+  /** "scrub": add a scrub copy to copies made without one (from the review copy). */
+  kind: MediaKind | "scrub";
   paths: string[];
   /** Frame rate for an image sequence (asked once; movies carry their own). */
   fps?: [number, number];

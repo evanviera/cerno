@@ -69,12 +69,27 @@ fn new_files_never_overwrite() {
 fn scan_finds_media_and_skips_cerno_data_and_hidden() {
     let dir = tempfile::tempdir().unwrap();
     let r = dir.path();
-    for f in ["sh010/sh010_v001.mov", "sh010/sh010_v002.MP4", "stills/key.png", "notes.txt", ".hidden/x.mov", "cerno-data/media/x/review.mp4", "sh020/.x.mov"] {
+    for f in [
+        "sh010/sh010_v001.mov",
+        "sh010/sh010_v002.MP4",
+        "stills/key.png",
+        "notes.txt",
+        ".hidden/x.mov",
+        "cerno-data/media/x/review.mp4",
+        "sh020/.x.mov",
+        "RP.prproj",
+        "RP_ref.prproj.mp4",
+        "Adobe Premiere Pro Video Previews/RP.PRV/render.mov",
+        "edit/Adobe Premiere Pro Auto-Save/RP--1.prproj",
+        "Avid MediaFiles/MXF/1/A01.mxf",
+        "Cut.fcpbundle/Cut/Render Files/x.mov",
+        "doc.pdf",
+    ] {
         fs::create_dir_all(r.join(f).parent().unwrap()).unwrap();
         fs::write(r.join(f), b"x").unwrap();
     }
     let found: Vec<String> = scan::scan(r).into_iter().map(|f| f.path).collect();
-    assert_eq!(found, vec!["sh010/sh010_v001.mov", "sh010/sh010_v002.MP4", "stills/key.png"]);
+    assert_eq!(found, vec!["RP_ref.prproj.mp4", "sh010/sh010_v001.mov", "sh010/sh010_v002.MP4", "stills/key.png"]);
 }
 
 #[test]
@@ -299,16 +314,46 @@ fn makes_review_copies() {
     assert_eq!((meta["frames"].as_u64(), meta["width"].as_u64()), (Some(1), Some(800)));
     assert!(r.join("cerno-data/media/0000000000000003/still.jpg").is_file());
 
-    // A feature-length cut: no scrub copy, and the strip comes from seeking.
-    run(&["-f", "lavfi", "-i", "testsrc2=s=96x54:r=1:d=1260", "-c:v", "mpeg4", "-q:v", "8", &r.join("feature_v001.mp4").to_string_lossy()]);
+    // A feature-length cut: a smaller scrub copy, and the strip comes from seeking.
+    run(&["-f", "lavfi", "-i", "testsrc2=s=960x540:r=1:d=1260", "-c:v", "mpeg4", "-q:v", "8", &r.join("feature_v001.mp4").to_string_lossy()]);
     assert!(proxy::make(&work("0000000000000004", "video", vec!["feature_v001.mp4".into()], None), &me, &send).unwrap());
     let long = r.join("cerno-data/media/0000000000000004");
     let meta: serde_json::Value = serde_json::from_str(&fs::read_to_string(long.join("meta.json")).unwrap()).unwrap();
     assert_eq!(meta["frames"], 1260);
-    assert_eq!(meta["scrub"], false);
+    assert!(meta.get("scrub").is_none());
     assert!(meta.get("audio").is_none());
-    assert!(!long.join("scrub.mp4").exists());
     assert!(long.join("strip.jpg").is_file() && long.join("review.mp4").is_file());
+    let size = |file: &Path| -> String {
+        let out = ffmpeg::command(&t.ffprobe).args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0"]).arg(file).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    assert_eq!(size(&long.join("scrub.mp4")), "384,216");
+    assert_eq!(size(&media.join("scrub.mp4")), "640,360");
+
+    // Copies made by 0.1.1 without a scrub copy get one from the review copy.
+    fs::remove_file(long.join("scrub.mp4")).unwrap();
+    let mut old = meta.clone();
+    old["scrub"] = serde_json::json!(false);
+    fs::write(long.join("meta.json"), serde_json::to_string_pretty(&old).unwrap()).unwrap();
+    assert!(proxy::make(&work("0000000000000004", "scrub", vec!["feature_v001.mp4".into()], None), &me, &send).unwrap());
+    let meta: serde_json::Value = serde_json::from_str(&fs::read_to_string(long.join("meta.json")).unwrap()).unwrap();
+    assert!(meta.get("scrub").is_none());
+    assert_eq!(meta["frames"], 1260);
+    assert_eq!(ffmpeg::count_frames(&t, &long.join("scrub.mp4")).unwrap(), 1260);
+    assert_eq!(size(&long.join("scrub.mp4")), "384,216");
+    assert!(!long.join("scrub.mp4.part").exists());
+    assert!(!fs::read_dir(&long).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("claim-")));
+
+    // Anamorphic (HDV): square pixels at the display shape, not squashed.
+    run(&["-f", "lavfi", "-i", "testsrc2=s=1440x1080:r=25,setsar=4/3", "-frames:v", "3", "-c:v", "mpeg4", &r.join("hdv_v001.mp4").to_string_lossy()]);
+    assert!(proxy::make(&work("0000000000000005", "video", vec!["hdv_v001.mp4".into()], None), &me, &send).unwrap());
+    let hdv = r.join("cerno-data/media/0000000000000005");
+    assert_eq!(size(&hdv.join("review.mp4")), "1920,1080");
+    assert_eq!(size(&hdv.join("scrub.mp4")), "640,360");
+
+    // Sound only: no picture, so it isn't a movie for Cerno.
+    run(&["-f", "lavfi", "-i", "sine=d=1", "-c:a", "aac", &r.join("temp_vo.mov").to_string_lossy()]);
+    assert_eq!(proxy::make(&work("0000000000000006", "video", vec!["temp_vo.mov".into()], None), &me, &send), Err(ffmpeg::NO_PICTURE.to_string()));
 }
 
 #[test]

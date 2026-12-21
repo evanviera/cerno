@@ -17,6 +17,8 @@ interface Props {
   ticks: Tick[];
   /** strip.jpg URL: 20 frames side by side, for the hover preview. */
   strip?: string | null;
+  /** Frames held in memory, ready to scrub ([first, last] runs). */
+  buffered?: [number, number][];
   /** Other people's playheads in a live session. */
   others?: { key: string; frame: number; color: string }[];
   onSeek: (frame: number, drag: boolean) => void;
@@ -24,7 +26,7 @@ interface Props {
   onScrubEnd?: () => void;
 }
 
-export function Timeline({ meta, frame, loop, ticks, strip, others = [], onSeek, onTick, onScrubEnd }: Props) {
+export function Timeline({ meta, frame, loop, ticks, strip, buffered = [], others = [], onSeek, onTick, onScrubEnd }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -77,6 +79,9 @@ export function Timeline({ meta, frame, loop, ticks, strip, others = [], onSeek,
         onPointerLeave={() => setHover(null)}
       >
         <div className="timeline-track" />
+        {buffered.map(([a, b]) => (
+          <div key={a} className="timeline-buffer" style={{ left: pct(a), width: `calc(${pct(b)} - ${pct(a)})` }} />
+        ))}
         {loop && <div className="timeline-loop" style={{ left: pct(loop.in), width: `calc(${pct(loop.out)} - ${pct(loop.in)})` }} />}
         {ticks.map((t) => (
           <button
