@@ -7,8 +7,10 @@
 set -eu
 VERSION="n7.1.1"
 # Bump BUILD when the configure line changes, so a cached build isn't reused.
-# r2 (0.2.0): the s16le muxer, for the waveform's raw samples.
-BUILD="r2"
+# r3 (0.2.0): the raw PCM muxer for the waveform's samples. configure calls it
+# pcm_s16le (ffmpeg -muxers shows it as s16le); "s16le" matched nothing, so r2
+# was built without it.
+BUILD="r3"
 OUT="$1"
 CACHE="${HOME}/Library/Caches/cerno-ffmpeg/${VERSION}-${BUILD}-$(uname -m)"
 if [ -x "$CACHE/ffmpeg" ] && [ -x "$CACHE/ffprobe" ]; then
@@ -26,7 +28,7 @@ cd "$WORK/FFmpeg-${VERSION}"
   --disable-ffplay --disable-network --disable-indevs --disable-outdevs \
   --enable-zlib --enable-videotoolbox --enable-audiotoolbox \
   --disable-encoders --enable-encoder=h264_videotoolbox,aac,mjpeg,png,pcm_s16le,wrapped_avframe \
-  --disable-muxers --enable-muxer=mp4,mov,ipod,image2,null,s16le \
+  --disable-muxers --enable-muxer=mp4,mov,ipod,image2,null,pcm_s16le \
   --disable-protocols --enable-protocol=file,pipe
 make -j"$(sysctl -n hw.ncpu)" ffmpeg ffprobe
 mkdir -p "$CACHE"
