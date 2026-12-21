@@ -24,6 +24,8 @@ export interface DragResult {
   longestRaf: number;
   /** From letting go to the last picture (the exact frame), ms. */
   settle: number;
+  /** Most the timeline bar moved or changed width during the drag (px); it should stay put. */
+  barShift: number;
 }
 
 export interface BenchResult {
@@ -99,6 +101,8 @@ export async function scrubBench(opts: { quick?: boolean } = {}): Promise<BenchR
     let events = 1;
     let behind = 0;
     let headBehind = 0;
+    const box0 = box();
+    let barShift = 0;
     for (;;) {
       await sleep(8);
       const t = performance.now() - t0;
@@ -107,6 +111,8 @@ export async function scrubBench(opts: { quick?: boolean } = {}): Promise<BenchR
       // Measured just before the next move: what the screen shows for the last one, 8 ms on.
       behind += Math.abs(frameAtX(sent) - pictureFrame());
       headBehind += Math.abs(frameAtX(sent) - shownFrame());
+      const b = box();
+      barShift = Math.max(barShift, Math.abs(b.left - box0.left) + Math.abs(b.width - box0.width));
       pointer("pointermove", x);
       sent = x;
       events += 1;
@@ -134,7 +140,8 @@ export async function scrubBench(opts: { quick?: boolean } = {}): Promise<BenchR
       meanBehind: Math.round(behind / Math.max(1, events - 1)),
       headBehind: Math.round(headBehind / Math.max(1, events - 1)),
       longestRaf: Math.round(longestRaf),
-      settle: Math.round(settle)
+      settle: Math.round(settle),
+      barShift: Math.round(barShift * 10) / 10
     };
   };
 

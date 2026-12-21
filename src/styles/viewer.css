@@ -201,6 +201,10 @@
   color: var(--ui-text-strong);
 }
 
+.tc-frame {
+  text-align: right;
+}
+
 .tc-sep {
   color: var(--ui-text-faint);
 }

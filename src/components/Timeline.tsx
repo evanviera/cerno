@@ -36,8 +36,6 @@ export function Timeline({ meta, frame, loop, ticks, strip, buffered = [], other
   const [dragging, setDragging] = useState(false);
   // Read by the handlers: a press and release can land before React renders the first.
   const held = useRef(false);
-  // The bar's box, measured once per press (measuring on every move forces a layout).
-  const box = useRef<DOMRect | null>(null);
   const last = Math.max(1, meta.frames - 1);
   const pct = (f: number) => `${(f / last) * 100}%`;
   const shown = dragAt ?? frame;
@@ -53,14 +51,13 @@ export function Timeline({ meta, frame, loop, ticks, strip, buffered = [], other
   }, [frame, dragAt]);
 
   const frameAt = (clientX: number) => {
-    const b = (held.current && box.current) || bar.current!.getBoundingClientRect();
+    const b = bar.current!.getBoundingClientRect();
     return Math.round(Math.max(0, Math.min(1, (clientX - b.left) / b.width)) * last);
   };
 
   const down = (e: RPointerEvent) => {
     if (e.button !== 0) return;
     (e.target as Element).setPointerCapture(e.pointerId);
-    box.current = bar.current!.getBoundingClientRect();
     held.current = true;
     const f = frameAt(e.clientX);
     setDragging(true);
@@ -92,7 +89,8 @@ export function Timeline({ meta, frame, loop, ticks, strip, buffered = [], other
   return (
     <div className="timeline">
       <div className="timeline-read">
-        <span className="tc" data-testid="frame-number">
+        {/* As wide as the longest frame number, so the bar never shifts while the number changes. */}
+        <span className="tc tc-frame" data-testid="frame-number" style={{ minWidth: `${String(meta.frames).length}ch` }}>
           {shown + 1}
         </span>
         <span className="tc-sep">/ {meta.frames}</span>
