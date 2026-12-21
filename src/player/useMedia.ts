@@ -78,7 +78,9 @@ export function useMedia(loader: MediaLoader | null): LoadedMedia {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
-  return media;
+  // On the render where the item changes, the effect hasn't run yet: show it
+  // as loading rather than the last item's player (keys would step that one).
+  return media.key === key ? media : { ...blank(key), loading: !!loader };
 }
 
 /**

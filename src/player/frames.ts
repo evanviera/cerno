@@ -31,7 +31,8 @@ export class FrameSource {
   private queue: { gop: number; resolve: () => void; reject: (e: unknown) => void }[] = [];
   private busy = false;
   private decoder: VideoDecoder | null = null;
-  private pending = new Map<number, (f: VideoFrame) => void>();
+  /** Frames asked of the decoder, by presentation index; null means it never came back. */
+  private pending = new Map<number, (f: VideoFrame | null) => void>();
   private maxFrames: number;
   private closed = false;
   /** The frame the viewer is on; eviction keeps frames near it. */
@@ -70,7 +71,10 @@ export class FrameSource {
   private makeDecoder(): VideoDecoder {
     const dec = new VideoDecoder({
       output: (frame) => {
-        const p = Math.round(frame.timestamp);
+        let p = Math.round(frame.timestamp);
+        // Frames come out in presentation order. If a decoder hands a
+        // timestamp back changed, the frame is the earliest one still waiting.
+        if (!this.pending.has(p) && this.pending.size) p = Math.min(...this.pending.keys());
         const done = this.pending.get(p);
         if (done) {
           this.pending.delete(p);
@@ -179,39 +183,43 @@ export class FrameSource {
     if (!this.decoder || this.decoder.state === "closed") this.decoder = this.makeDecoder();
     const dec = this.decoder;
     const waits: Promise<void>[] = [];
-    for (let d = gop.start; d < gop.end; d += 1) {
-      const p = t.decodeToPresent[d];
-      const at = t.offsets[d] - lo;
-      const data = bytes.subarray(at, at + t.sizes[d]);
-      if (!this.cache.has(p)) {
-        waits.push(
-          new Promise<void>((resolve) => {
-            this.pending.set(p, (frame) => {
-              createImageBitmap(frame)
-                .then((bmp) => {
-                  if (this.closed) bmp.close();
-                  else this.cache.set(p, bmp);
-                })
-                .catch(() => {})
-                .finally(() => {
-                  frame.close();
-                  resolve();
-                });
-            });
-          })
-        );
+    try {
+      for (let d = gop.start; d < gop.end; d += 1) {
+        const p = t.decodeToPresent[d];
+        const at = t.offsets[d] - lo;
+        const data = bytes.subarray(at, at + t.sizes[d]);
+        if (!this.cache.has(p)) {
+          waits.push(
+            new Promise<void>((resolve) => {
+              this.pending.set(p, (frame) => {
+                if (!frame) return resolve();
+                createImageBitmap(frame)
+                  .then((bmp) => {
+                    if (this.closed) bmp.close();
+                    else this.cache.set(p, bmp);
+                  })
+                  .catch(() => {})
+                  .finally(() => {
+                    frame.close();
+                    resolve();
+                  });
+              });
+            })
+          );
+        }
+        // timestamp carries the presentation index, so output frames name themselves
+        dec.decode(new EncodedVideoChunk({ type: d === gop.start ? "key" : "delta", timestamp: p, data }));
       }
-      // timestamp carries the presentation index, so output frames name themselves
-      dec.decode(new EncodedVideoChunk({ type: d === gop.start ? "key" : "delta", timestamp: p, data }));
-    }
-    await dec.flush();
-    // Anything the decoder didn't hand back (shouldn't happen) must not hang the queue.
-    for (let d = gop.start; d < gop.end; d += 1) {
-      const p = this.track.decodeToPresent[d];
-      const left = this.pending.get(p);
-      if (left) {
-        this.pending.delete(p);
-        waits.push(Promise.resolve());
+      await dec.flush();
+    } finally {
+      // Whatever the decoder didn't hand back (or a decoder error) must not hang the queue.
+      for (let d = gop.start; d < gop.end; d += 1) {
+        const p = t.decodeToPresent[d];
+        const left = this.pending.get(p);
+        if (left) {
+          this.pending.delete(p);
+          left(null);
+        }
       }
     }
     await Promise.all(waits);
