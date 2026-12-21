@@ -65,6 +65,8 @@ test("dragging the playhead keeps the picture moving, and lands on the exact fra
     expect(d.longestStill, d.name).toBeLessThan(400);
   }
   expect(r.steps.landed).toBe(true);
+  // A click lands on the exact frame at once, not after the drag's rest timer.
+  expect(Math.max(...r.clicks)).toBeLessThan(80);
   // Where the pointer let go is the frame on screen, and it's the exact frame.
   const expected = (n: number) => Math.round(((32 + ((n * 5) % 192)) - 16) * (255 / 219));
   const at = Number(await page.getByTestId("frame-number").textContent()) - 1;
