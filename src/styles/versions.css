@@ -21,7 +21,7 @@
 
 .version-edit {
   flex: none;
-  height: 26px;
+  height: 28px;
   padding: 0 var(--ui-space-3);
   color: var(--ui-text-faint);
   font-size: var(--ui-text-xs);
@@ -29,13 +29,6 @@
   border: 0;
   border-radius: var(--ui-radius-sm);
   cursor: pointer;
-}
-
-/* Narrow windows: it's still in the "⋯" menu, and a right-click away. */
-@media (max-width: 1240px) {
-  .version-edit {
-    display: none;
-  }
 }
 
 .version-edit:hover {

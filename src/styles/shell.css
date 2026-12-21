@@ -25,7 +25,10 @@
   left: 4px;
   width: 1px;
   background: transparent;
-  transition: background var(--ui-duration-fast), width var(--ui-duration-fast), left var(--ui-duration-fast);
+  transition:
+    background var(--ui-duration-fast),
+    width var(--ui-duration-fast),
+    left var(--ui-duration-fast);
 }
 
 .resizer:hover::after,
@@ -409,11 +412,25 @@ body.is-resizing * {
   -webkit-app-region: no-drag;
 }
 
+/* One line high, so "Edit versions" drops out of sight when the name and the
+   versions need the room. It's still in the "⋯" menu, and a right-click away. */
 .top-title {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  gap: 0 var(--ui-space-5);
+  height: 28px;
+  min-width: 0;
+  overflow: clip;
+}
+
+.top-names {
   display: flex;
   gap: var(--ui-space-6);
   align-items: center;
+  height: 28px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .top-shot {

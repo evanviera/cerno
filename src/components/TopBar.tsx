@@ -63,24 +63,26 @@ export function TopBar({ shot, item, status, mark, compare, compareWith, onVersi
   return (
     <header className="top-bar">
       <div className="top-title">
-        <span className="top-shot" data-testid="shot-title">
-          <ShotName shot={shot} />
-        </span>
-        <div className="versions" ref={tabs} role="tablist" aria-label="Versions">
-          {shot.versions.map((v) => (
-            <button
-              key={v.id || v.name}
-              role="tab"
-              aria-selected={v.id === item.id}
-              className={`version ${v.id === item.id ? "is-on" : ""} ${v.id === compareWith ? "is-compare" : ""}`}
-              data-testid="version"
-              onClick={() => onVersion(v)}
-              onContextMenu={(e) => onEditVersions && (e.preventDefault(), onEditVersions())}
-              title={v.name}
-            >
-              {v.label}
-            </button>
-          ))}
+        <div className="top-names">
+          <span className="top-shot" data-testid="shot-title">
+            <ShotName shot={shot} />
+          </span>
+          <div className="versions" ref={tabs} role="tablist" aria-label="Versions">
+            {shot.versions.map((v) => (
+              <button
+                key={v.id || v.name}
+                role="tab"
+                aria-selected={v.id === item.id}
+                className={`version ${v.id === item.id ? "is-on" : ""} ${v.id === compareWith ? "is-compare" : ""}`}
+                data-testid="version"
+                onClick={() => onVersion(v)}
+                onContextMenu={(e) => onEditVersions && (e.preventDefault(), onEditVersions())}
+                title={v.name}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
         </div>
         {onEditVersions && (
           <button className="version-edit" data-testid="edit-versions" title="Combine, separate or renumber versions" onClick={onEditVersions}>
