@@ -1,16 +1,11 @@
-import { createFile, DataStream, Endianness, MP4BoxBuffer } from "mp4box";
+import { createFile, DataStream, Endianness, MP4BoxBuffer, type Movie } from "mp4box";
+import type { ByteSource } from "./bytes";
 
-// Splits a proxy (an MP4 the proxy maker wrote with +faststart) into encoded
-// frames for WebCodecs. Frames come back in presentation order with the index
-// of the keyframe each one needs, so the decoder can start any frame from
-// the right place. Proxies have no B-frames, but this copes if one does.
-
-export interface EncodedFrame {
-  data: Uint8Array;
-  key: boolean;
-  /** Position in decode order. */
-  decodeIndex: number;
-}
+// Reads a proxy's index (an MP4 the proxy maker wrote with +faststart, so the
+// index comes first) without its media data: where each frame's bytes are,
+// which frames are keyframes, and their order. FrameSource reads a GOP's
+// bytes when it decodes it, so a feature-length copy never sits in memory.
+// Proxies have no B-frames, but this copes if one does.
 
 export interface VideoTrack {
   codec: string;
@@ -18,12 +13,16 @@ export interface VideoTrack {
   height: number;
   /** avcC / hvcC box contents, for VideoDecoder.configure. */
   description?: Uint8Array;
-  /** Frames in decode order (what the decoder must be fed). */
-  decodeOrder: EncodedFrame[];
+  source: ByteSource;
+  count: number;
+  /** In decode order: each frame's byte offset and size, and whether it's a keyframe. */
+  offsets: Float64Array;
+  sizes: Uint32Array;
+  keys: Uint8Array;
   /** For presentation index p: its position in decode order. */
-  presentToDecode: number[];
+  presentToDecode: Int32Array;
   /** For decode position d: its presentation index. */
-  decodeToPresent: number[];
+  decodeToPresent: Int32Array;
   /** Frame rate from the track (frames / duration), as a fallback for meta.json. */
   fps: number;
 }
@@ -41,45 +40,55 @@ function descriptionOf(file: ReturnType<typeof createFile>, trackId: number): Ui
   return undefined;
 }
 
-export function demux(buffer: ArrayBuffer): Promise<VideoTrack> {
-  return new Promise((resolve, reject) => {
-    const file = createFile();
-    file.onError = (_module: string, message: string) => reject(new Error(message));
-    file.onReady = (info) => {
-      const track = info.videoTracks[0];
-      if (!track) {
-        reject(new Error("No video in this file"));
-        return;
-      }
-      const description = descriptionOf(file, track.id);
-      const total = track.nb_samples;
-      const samples: { data: Uint8Array; key: boolean; cts: number }[] = [];
-      file.onSamples = (_id, _user, got) => {
-        for (const s of got) samples.push({ data: s.data!, key: s.is_sync, cts: s.cts });
-        if (samples.length >= total) {
-          const decodeOrder = samples.map((s, i) => ({ data: s.data, key: s.key, decodeIndex: i }));
-          const byCts = samples.map((s, i) => ({ cts: s.cts, i })).sort((a, b) => a.cts - b.cts);
-          const presentToDecode = byCts.map((x) => x.i);
-          const decodeToPresent = new Array<number>(samples.length);
-          presentToDecode.forEach((d, p) => (decodeToPresent[d] = p));
-          const seconds = track.duration / track.timescale;
-          resolve({
-            codec: track.codec,
-            width: track.video?.width ?? track.track_width,
-            height: track.video?.height ?? track.track_height,
-            description,
-            decodeOrder,
-            presentToDecode,
-            decodeToPresent,
-            fps: seconds > 0 ? total / seconds : 24
-          });
-        }
-      };
-      file.setExtractionOptions(track.id, null, { nbSamples: total });
-      file.start();
-    };
-    const buf = MP4BoxBuffer.fromArrayBuffer(buffer, 0);
-    file.appendBuffer(buf);
-    file.flush();
+export async function demux(src: ByteSource): Promise<VideoTrack> {
+  const file = createFile(false);
+  let info: Movie | null = null;
+  let failed: string | null = null;
+  file.onError = (_module: string, message: string) => (failed = message);
+  file.onReady = (i) => (info = i);
+  let pos = 0;
+  let step = 512 * 1024;
+  while (!info && !failed && pos < src.size) {
+    const bytes = await src.read(pos, Math.min(step, src.size - pos));
+    if (!bytes.byteLength) break;
+    const end = pos + bytes.byteLength;
+    const next = file.appendBuffer(MP4BoxBuffer.fromArrayBuffer(bytes.slice().buffer, pos), end >= src.size);
+    // mp4box says where it wants to read next: past media data that comes before the index.
+    pos = typeof next === "number" && next > end ? next : end;
+    step = Math.min(step * 2, 8 * 1024 * 1024);
+  }
+  if (failed) throw new Error(failed);
+  const movie = info as Movie | null;
+  if (!movie) throw new Error("This review copy has no index. It may still be syncing.");
+  const track = movie.videoTracks[0];
+  if (!track) throw new Error("No video in this file");
+  const samples = file.getTrackSamplesInfo(track.id) ?? [];
+  const count = samples.length;
+  const offsets = new Float64Array(count);
+  const sizes = new Uint32Array(count);
+  const keys = new Uint8Array(count);
+  samples.forEach((s, i) => {
+    offsets[i] = s.offset;
+    sizes[i] = s.size;
+    keys[i] = s.is_sync ? 1 : 0;
   });
+  const order = Array.from(samples, (s, i) => ({ cts: s.cts, i })).sort((a, b) => a.cts - b.cts || a.i - b.i);
+  const presentToDecode = Int32Array.from(order, (x) => x.i);
+  const decodeToPresent = new Int32Array(count);
+  presentToDecode.forEach((d, p) => (decodeToPresent[d] = p));
+  const seconds = track.duration / track.timescale;
+  return {
+    codec: track.codec,
+    width: track.video?.width ?? track.track_width,
+    height: track.video?.height ?? track.track_height,
+    description: descriptionOf(file, track.id),
+    source: src,
+    count,
+    offsets,
+    sizes,
+    keys,
+    presentToDecode,
+    decodeToPresent,
+    fps: seconds > 0 ? count / seconds : 24
+  };
 }

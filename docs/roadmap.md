@@ -23,7 +23,7 @@ Tick items as they land. Design and reasons: `docs/plan.md`.
 - [ ] Drawing hold (for N frames, or until the next drawing) and faint ghosts of nearby drawings
 - [ ] Eraser and move tools (today: undo a stroke, clear strokes)
 - [ ] Full-file hash in the background to confirm content ids
-- [ ] First release (0.1.0) through the app kit
+- [x] First release (0.1.0) through the app kit
 
 ## 0.2 Compare and approve
 
@@ -48,7 +48,7 @@ Tick items as they land. Design and reasons: `docs/plan.md`.
 - [x] Browser viewer at review.forme.md/s/<id>: player, drawing, notes, compare, approve or request changes, optional download
 - [x] Client notes pulled into `notes/client-<share>.jsonl`; team replies pushed back to the link
 - [x] Live sessions with a client
-- [ ] Deploy the service (R2 bucket, `wrangler deploy` from the Studio, review.forme.md)
+- [x] Deploy the service (R2 bucket, `wrangler deploy` from the Studio, review.forme.md)
 - [ ] A per-team storage cap
 
 ## 0.5 Suite links
@@ -60,6 +60,19 @@ Tick items as they land. Design and reasons: `docs/plan.md`.
 - [ ] Atrium: handle `from: "cerno"` notes and preview `cerno://` links (atrium repo)
 - [ ] Limn: a note inbox that makes cards from Cerno's notes (limn repo)
 - [ ] forme.md: `/open/cerno/...` web links that open the app
+
+## 0.1.1 Real folders, real lengths
+
+What the first try on the Mac Studio found, with a folder of feature cuts on Google Drive.
+
+- [x] Encoder check without lavfi (the bundled Mac ffmpeg has none, so 0.1.0 prepared nothing); a test on an ffmpeg that refuses lavfi; the release build runs the app's steps on the shipped binary
+- [x] Versions: the first version in a name counts, dates aren't part of the shot
+- [x] Review copies sized by picture (about 10 Mbit/s at 1080p), no scrub copy past 20 minutes, the strip from seeks, sound also in audio.m4a
+- [x] Player reads a copy's index, then a GOP at a time (byte ranges); long items stream their sound
+- [x] Online only: teammates' notes and copies found, Download and prepare, Try again after a failure, wait for files that are still changing
+- [x] Client links seal and upload a part at a time and open as they download
+- [x] Player: a frame the decoder never hands back can't stall the queue; a new item shows as loading at once (keys never step the last one); end-to-end tests pass in WebKit and in Chromium on a Mac
+- [ ] Client links for feature-length cuts: the service serves a file by part (or byte range) and accepts audio.m4a, the viewer reads a GOP at a time and streams sound (then drop the 2 GB per-file cap)
 
 ## Later
 

@@ -1,4 +1,4 @@
-use crate::{ffmpeg, ids, is_openable_link, pairing, parse_media_path, percent_decode, proxy, scan, store, watch};
+use crate::{ffmpeg, ids, is_openable_link, pairing, parse_media_path, parse_range, percent_decode, proxy, scan, store, watch};
 use base64::Engine;
 use std::fs;
 use std::path::Path;
@@ -155,6 +155,86 @@ fn probe_reading() {
 }
 
 #[test]
+fn byte_ranges() {
+    assert_eq!(parse_range("bytes=0-0", 100), Some((0, 0)));
+    assert_eq!(parse_range("bytes=10-", 100), Some((10, 99)));
+    assert_eq!(parse_range("bytes=90-500", 100), Some((90, 99)));
+    assert_eq!(parse_range("bytes=-10", 100), Some((90, 99)));
+    assert_eq!(parse_range("bytes=100-", 100), None);
+    assert_eq!(parse_range("bytes=5-2", 100), None);
+    assert_eq!(parse_range("items=0-1", 100), None);
+    // a media element's open-ended first request gets a piece, not gigabytes
+    let big = 10 * 1024 * 1024 * 1024u64;
+    let (a, b) = parse_range("bytes=0-", big).unwrap();
+    assert_eq!(a, 0);
+    assert!(b < 100 * 1024 * 1024);
+}
+
+#[test]
+fn copy_sizes_follow_the_picture() {
+    let r = ffmpeg::review_kbps(1920, 1080, 24.0);
+    assert!((9_000..=11_000).contains(&r), "{r}");
+    assert!(ffmpeg::review_kbps(1920, 1080, 60.0) > r);
+    assert_eq!(ffmpeg::review_kbps(320, 240, 24.0), 2_500);
+    let s = ffmpeg::scrub_kbps(640, 360, 24.0);
+    assert!((1_500..=3_000).contains(&s), "{s}");
+    let args = ffmpeg::Encoder::VideoToolbox.review_args(r);
+    assert!(args.windows(2).any(|w| w[0] == "-b:v" && w[1] == format!("{r}k")));
+    assert!(args.windows(2).any(|w| w[0] == "-g" && w[1] == "12"));
+}
+
+#[test]
+fn online_only_files_find_a_teammates_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    let media = dir.path().join("cerno-data/media/0123456789abcdef");
+    fs::create_dir_all(&media).unwrap();
+    fs::write(media.join("meta.json"), r#"{"id":"0123456789abcdef","source":{"name":"cut_v71.mp4","size":4534958437,"path":"2026-12-15/cut_v71.mp4"}}"#).unwrap();
+    // someone else's id in the wrong folder doesn't count
+    let wrong = dir.path().join("cerno-data/media/aaaaaaaaaaaaaaaa");
+    fs::create_dir_all(&wrong).unwrap();
+    fs::write(wrong.join("meta.json"), r#"{"id":"bbbbbbbbbbbbbbbb","source":{"name":"x.mp4","size":1,"path":"x.mp4"}}"#).unwrap();
+    let index = ids::copies_index(dir.path());
+    assert_eq!(ids::from_copies(&index, "2026-12-15/cut_v71.mp4", 4534958437), "0123456789abcdef");
+    assert_eq!(ids::from_copies(&index, "moved/cut_v71.mp4", 4534958437), "0123456789abcdef");
+    assert_eq!(ids::from_copies(&index, "2026-12-15/cut_v71.mp4", 5), "");
+    assert_eq!(ids::from_copies(&index, "x.mp4", 1), "");
+}
+
+#[test]
+fn downloads_read_files_through() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.mov"), vec![7u8; 9 * 1024 * 1024]).unwrap();
+    let mut seen = Vec::new();
+    store::download(dir.path(), &["a.mov".into()], |done, total| seen.push((done, total))).unwrap();
+    assert_eq!(seen.first(), Some(&(0, 9 * 1024 * 1024)));
+    assert_eq!(seen.last(), Some(&(9 * 1024 * 1024, 9 * 1024 * 1024)));
+    assert!(store::download(dir.path(), &["../x".into()], |_, _| {}).is_err());
+}
+
+/// 0.1.0 tested its encoder with lavfi, which the bundled Mac ffmpeg doesn't
+/// have, so every file failed. The check must work on an ffmpeg without it.
+#[cfg(unix)]
+#[test]
+fn encoder_check_needs_no_lavfi() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(real) = ffmpeg::find("ffmpeg") else {
+        eprintln!("no ffmpeg here; skipping");
+        return;
+    };
+    let listed = String::from_utf8_lossy(&ffmpeg::command(&real).args(["-hide_banner", "-encoders"]).output().unwrap().stdout).into_owned();
+    if !listed.contains(" libx264 ") {
+        eprintln!("no libx264 here; skipping");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let wrapper = dir.path().join("ffmpeg");
+    fs::write(&wrapper, format!("#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = lavfi ] && exit 9; done\nexec '{}' \"$@\"\n", real.display())).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(ffmpeg::works(&wrapper, ffmpeg::Encoder::X264));
+    assert!(!ffmpeg::works(&wrapper, ffmpeg::Encoder::VideoToolbox) || cfg!(target_os = "macos"));
+}
+
+#[test]
 fn claims_go_stale() {
     let dir = tempfile::tempdir().unwrap();
     let now = 10_000_000;
@@ -189,7 +269,10 @@ fn makes_review_copies() {
     assert_eq!(meta["frames"], 48);
     assert_eq!(meta["fps"], serde_json::json!([24000, 1001]));
     assert_eq!(meta["hasAudio"], true);
-    for f in ["review.mp4", "scrub.mp4", "poster.jpg", "strip.jpg"] {
+    assert_eq!(meta["audio"], "audio.m4a");
+    assert_eq!(meta["source"]["path"], "sh010_v001.mov");
+    assert!(meta.get("scrub").is_none());
+    for f in ["review.mp4", "scrub.mp4", "audio.m4a", "poster.jpg", "strip.jpg"] {
         assert!(media.join(f).is_file(), "{f}");
     }
     assert!(!fs::read_dir(&media).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("claim-")));
@@ -215,4 +298,66 @@ fn makes_review_copies() {
     let meta: serde_json::Value = serde_json::from_str(&fs::read_to_string(r.join("cerno-data/media/0000000000000003/meta.json")).unwrap()).unwrap();
     assert_eq!((meta["frames"].as_u64(), meta["width"].as_u64()), (Some(1), Some(800)));
     assert!(r.join("cerno-data/media/0000000000000003/still.jpg").is_file());
+
+    // A feature-length cut: no scrub copy, and the strip comes from seeking.
+    run(&["-f", "lavfi", "-i", "testsrc2=s=96x54:r=1:d=1260", "-c:v", "mpeg4", "-q:v", "8", &r.join("feature_v001.mp4").to_string_lossy()]);
+    assert!(proxy::make(&work("0000000000000004", "video", vec!["feature_v001.mp4".into()], None), &me, &send).unwrap());
+    let long = r.join("cerno-data/media/0000000000000004");
+    let meta: serde_json::Value = serde_json::from_str(&fs::read_to_string(long.join("meta.json")).unwrap()).unwrap();
+    assert_eq!(meta["frames"], 1260);
+    assert_eq!(meta["scrub"], false);
+    assert!(meta.get("audio").is_none());
+    assert!(!long.join("scrub.mp4").exists());
+    assert!(long.join("strip.jpg").is_file() && long.join("review.mp4").is_file());
+}
+
+#[test]
+fn strip_frames_stay_inside() {
+    // 140492 frames is the 97-minute cut whose strip seek to the last frame came back empty.
+    for n in [1u64, 2, 19, 20, 48, 1260, 140492] {
+        let f = proxy::strip_frames(n);
+        assert_eq!(f.len(), 20);
+        assert!(f.iter().all(|&x| x < n), "{n}: {f:?}");
+        assert!(f.windows(2).all(|w| w[0] <= w[1]));
+    }
+    assert!(*proxy::strip_frames(140492).last().unwrap() < 140492 - 24);
+}
+
+/// Real files on a real machine, by hand: `CERNO_REAL_DIR=<folder> cargo test
+/// --release real_folder -- --ignored --nocapture`. Makes review copies for
+/// every local movie in the folder (into its cerno-data/) with whatever ffmpeg
+/// `ffmpeg::find` picks (put the bundled one first on the PATH), and reports
+/// the encoder, time and sizes. Use a copy of the files, not a team folder.
+#[test]
+#[ignore]
+fn real_folder() {
+    let Some(dir) = std::env::var_os("CERNO_REAL_DIR") else { return };
+    let root = std::path::PathBuf::from(dir);
+    let t = ffmpeg::tools().expect("ffmpeg");
+    println!("ffmpeg {} at {}, encoder {}", t.version, t.ffmpeg.display(), t.encoder.name());
+    let me = public();
+    for f in scan::scan(&root) {
+        let ext = f.path.rsplit('.').next().unwrap_or("").to_lowercase();
+        if !["mov", "mp4", "m4v", "mxf", "mkv"].contains(&ext.as_str()) || !f.local {
+            continue;
+        }
+        let id = ids::media_id(&root, std::slice::from_ref(&f.path));
+        let started = std::time::Instant::now();
+        let work = proxy::Work { root: root.clone(), job: proxy::Job { id: id.clone(), kind: "video".into(), paths: vec![f.path.clone()], fps: None }, name: "Studio test".into() };
+        let made = proxy::make(&work, &me, &|_p: proxy::Progress| {});
+        let secs = started.elapsed().as_secs_f64();
+        let media = root.join("cerno-data/media").join(&id);
+        let size = |n: &str| fs::metadata(media.join(n)).map(|m| m.len() as f64 / 1e6).unwrap_or(0.0);
+        let meta = fs::read_to_string(media.join("meta.json")).unwrap_or_default();
+        println!(
+            "{}\n  id {id} made {made:?} in {secs:.0}s; review {:.0} MB, scrub {:.0} MB, audio {:.0} MB, source {:.0} MB\n  {}",
+            f.path,
+            size("review.mp4"),
+            size("scrub.mp4"),
+            size("audio.m4a"),
+            f.size as f64 / 1e6,
+            meta.replace('\n', " ")
+        );
+        assert!(matches!(made, Ok(true)), "{made:?}");
+    }
 }

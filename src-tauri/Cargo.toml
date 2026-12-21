@@ -1,6 +1,6 @@
 [package]
 name = "cerno"
-version = "0.1.0"
+version = "0.1.1"
 description = "Review shots and versions together"
 authors = ["Cerno"]
 edition = "2021"

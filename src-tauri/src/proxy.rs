@@ -194,7 +194,7 @@ pub(crate) fn make(w: &Work, device: &str, send: &dyn Fn(Progress)) -> Result<bo
     meta["format"] = json!(1);
     meta["id"] = json!(id);
     meta["kind"] = json!(w.job.kind);
-    meta["source"] = json!({ "name": source_name, "size": size });
+    meta["source"] = json!({ "name": source_name, "size": size, "path": w.job.paths[0] });
     meta["encoder"] = json!(format!("{} (ffmpeg {})", t.encoder.name(), t.version));
     meta["app"] = json!(format!("cerno {}", env!("CARGO_PKG_VERSION")));
     meta["madeAt"] = json!(now_ms());
@@ -240,6 +240,29 @@ fn sips(src: &Path, out: &Path) -> Result<(), String> {
     }
 }
 
+/// Longer than this, an item gets no scrub copy: scrubbing uses the review
+/// copy (GOP 12), and a feature-length cut doesn't need another gigabyte.
+const SCRUB_MAX_SECONDS: f64 = 20.0 * 60.0;
+
+/// The frames the strip shows: the middle of each twentieth of the item, the
+/// tiles the timeline's hover preview picks. Never the last frame: seeking to
+/// it can land just past it (time-base rounding), and an input that gives
+/// no frame leaves ffmpeg with nothing to write after decoding every other
+/// input to the end.
+pub fn strip_frames(frames: u64) -> Vec<u64> {
+    let last = frames.saturating_sub(1);
+    (0..20u64).map(|i| (frames * (2 * i + 1) / 40).min(last)).collect()
+}
+
+/// The review copy's size after `fit(1920)`.
+fn review_size(w: u32, h: u32) -> (u32, u32) {
+    if w == 0 || h == 0 {
+        return (1920, 1080);
+    }
+    let rw = w.min(1920) / 2 * 2;
+    (rw, ((h as u64 * rw as u64 / w as u64) as u32).max(2))
+}
+
 fn make_movie(t: &Tools, w: &Work, sources: &[PathBuf], dir: &Path, id: &str, send: &dyn Fn(Progress)) -> Result<serde_json::Value, String> {
     let sequence = sources.len() > 1;
     let mut probe = ffmpeg::probe(t, &sources[0])?;
@@ -264,20 +287,40 @@ fn make_movie(t: &Tools, w: &Work, sources: &[PathBuf], dir: &Path, id: &str, se
         input.extend(["-i".into(), s(&sources[0])]);
     }
     let rate = format!("{}/{}", probe.fps.0, probe.fps.1);
+    let fps = probe.fps.0 as f64 / probe.fps.1 as f64;
     let expected = probe.frames.max(1) as f64;
-    let graph = format!("[0:v]{pre}split=2[a][b];[a]{},format=yuv420p[r];[b]scale=w=640:h=-2:flags=bilinear,setsar=1,format=yuv420p[s]", fit(1920));
+    let with_scrub = expected / fps <= SCRUB_MAX_SECONDS;
+    let (rw, rh) = review_size(probe.width, probe.height);
+    let sh = (probe.height as u64 * 640 / probe.width.max(1) as u64).max(2) as u32;
+    let graph = if with_scrub {
+        format!("[0:v]{pre}split=2[a][b];[a]{},format=yuv420p[r];[b]scale=w=640:h=-2:flags=bilinear,setsar=1,format=yuv420p[s]", fit(1920))
+    } else {
+        format!("[0:v]{pre}{},format=yuv420p[r]", fit(1920))
+    };
     let mut args = input;
     args.extend(["-filter_complex".into(), graph, "-map".into(), "[r]".into()]);
+    let audio = ["-c:a", "aac", "-b:a", "192k", "-ac", "2"].map(String::from);
     if probe.has_audio {
-        args.extend(["-map".into(), "0:a:0".into(), "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(), "-ac".into(), "2".into()]);
+        args.extend(["-map".into(), "0:a:0".into()]);
+        args.extend(audio.iter().cloned());
     }
-    args.extend(t.encoder.review_args().into_iter().map(String::from));
+    args.extend(t.encoder.review_args(ffmpeg::review_kbps(rw, rh, fps)));
     args.extend(["-r", &rate, "-fps_mode", "cfr", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-movflags", "+faststart", "-f", "mp4"].iter().map(|x| x.to_string()));
     args.push(s(&part(dir, "review.mp4")));
-    args.extend(["-map".into(), "[s]".into(), "-an".into()]);
-    args.extend(t.encoder.scrub_args().into_iter().map(String::from));
-    args.extend(["-r", &rate, "-fps_mode", "cfr", "-movflags", "+faststart", "-f", "mp4"].iter().map(|x| x.to_string()));
-    args.push(s(&part(dir, "scrub.mp4")));
+    if with_scrub {
+        args.extend(["-map".into(), "[s]".into(), "-an".into()]);
+        args.extend(t.encoder.scrub_args(ffmpeg::scrub_kbps(640, sh, fps)));
+        args.extend(["-r", &rate, "-fps_mode", "cfr", "-movflags", "+faststart", "-f", "mp4"].iter().map(|x| x.to_string()));
+        args.push(s(&part(dir, "scrub.mp4")));
+    }
+    // The sound on its own as well, so a long cut can stream it (the player
+    // can't hold a feature's decoded sound in memory).
+    if probe.has_audio {
+        args.extend(["-map".into(), "0:a:0".into(), "-vn".into()]);
+        args.extend(audio.iter().cloned());
+        args.extend(["-movflags", "+faststart", "-f", "mp4"].iter().map(|x| x.to_string()));
+        args.push(s(&part(dir, "audio.m4a")));
+    }
     let mut last = 0.0f64;
     let result = ffmpeg::run(t, &args, |f| {
         let pct = (f as f64 / expected).min(0.99);
@@ -291,14 +334,43 @@ fn make_movie(t: &Tools, w: &Work, sources: &[PathBuf], dir: &Path, id: &str, se
     // The proxy is what plays, so its own count is the truth.
     let frames = ffmpeg::count_frames(t, &part(dir, "review.mp4"))?;
     let review = ffmpeg::probe(t, &part(dir, "review.mp4"))?;
-    let at = (frames as f64 * 0.1).floor() * probe.fps.1 as f64 / probe.fps.0 as f64;
-    let poster = vec!["-ss".into(), format!("{at:.3}"), "-i".into(), s(&part(dir, "review.mp4")), "-frames:v".into(), "1".into(), "-vf".into(), "scale=480:-2,format=yuvj420p".into(), "-q:v".into(), "3".into(), "-c:v".into(), "mjpeg".into(), "-f".into(), "image2".into(), "-update".into(), "1".into(), s(&part(dir, "poster.jpg"))];
+    let seconds = |frame: f64| frame * probe.fps.1 as f64 / probe.fps.0 as f64;
+    let poster = vec!["-ss".into(), format!("{:.3}", seconds((frames as f64 * 0.1).floor())), "-i".into(), s(&part(dir, "review.mp4")), "-frames:v".into(), "1".into(), "-vf".into(), "scale=480:-2,format=yuvj420p".into(), "-q:v".into(), "3".into(), "-c:v".into(), "mjpeg".into(), "-f".into(), "image2".into(), "-update".into(), "1".into(), s(&part(dir, "poster.jpg"))];
     ffmpeg::run(t, &poster, |_| {})?;
-    let step = (frames / 20).max(1);
-    let strip = vec!["-i".into(), s(&part(dir, "scrub.mp4")), "-vf".into(), format!("select=not(mod(n\\,{step})),scale=160:-2,tile=20x1,format=yuvj420p"), "-fps_mode".into(), "passthrough".into(), "-frames:v".into(), "1".into(), "-q:v".into(), "4".into(), "-c:v".into(), "mjpeg".into(), "-f".into(), "image2".into(), "-update".into(), "1".into(), s(&part(dir, "strip.jpg"))];
-    ffmpeg::run(t, &strip, |_| {})?;
-    finish(dir, &["review.mp4", "scrub.mp4", "poster.jpg", "strip.jpg"])?;
+    // 20 frames spread over the item, each found by seeking (a feature has
+    // hundreds of thousands of frames; reading them all would take minutes).
+    let mut strip: Vec<String> = Vec::new();
+    let mut graph = String::new();
+    for (i, frame) in strip_frames(frames).into_iter().enumerate() {
+        let at = seconds(frame as f64);
+        strip.extend(["-ss".into(), format!("{at:.3}"), "-i".into(), s(&part(dir, "review.mp4"))]);
+        graph.push_str(&format!("[{i}:v]scale=160:-2,setsar=1[t{i}];"));
+    }
+    graph.push_str(&(0..20).map(|i| format!("[t{i}]")).collect::<String>());
+    graph.push_str("hstack=inputs=20,format=yuvj420p[out]");
+    strip.extend(["-filter_complex".into(), graph, "-map".into(), "[out]".into(), "-frames:v".into(), "1".into(), "-q:v".into(), "4".into(), "-c:v".into(), "mjpeg".into(), "-f".into(), "image2".into(), "-update".into(), "1".into(), s(&part(dir, "strip.jpg"))]);
+    // The strip is only the timeline's hover preview: without it the copy
+    // still plays, so a strip that fails doesn't fail the item.
+    let _ = fs::remove_file(part(dir, "strip.jpg"));
+    let strip_ok = ffmpeg::run(t, &strip, |_| {}).is_ok() && part(dir, "strip.jpg").is_file();
+    let mut names = vec!["review.mp4", "poster.jpg"];
+    if strip_ok {
+        names.push("strip.jpg");
+    }
+    if with_scrub {
+        names.push("scrub.mp4");
+    }
+    if probe.has_audio {
+        names.push("audio.m4a");
+    }
+    finish(dir, &names)?;
     let mut meta = json!({ "frames": frames, "fps": [probe.fps.0, probe.fps.1], "width": review.width, "height": review.height, "hasAudio": probe.has_audio, "codec": probe.codec });
+    if probe.has_audio {
+        meta["audio"] = json!("audio.m4a");
+    }
+    if !with_scrub {
+        meta["scrub"] = json!(false);
+    }
     if let Some(tc) = probe.timecode {
         meta["dropFrame"] = json!(tc.contains(';'));
         meta["timecode"] = json!(tc);

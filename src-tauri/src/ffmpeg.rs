@@ -4,7 +4,7 @@
 //! development falls back to one on the PATH.
 
 use serde_json::Value;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -46,37 +46,59 @@ impl Encoder {
         return &[Encoder::Nvenc, Encoder::X264, Encoder::OpenH264];
     }
 
-    /// The review copy: GOP 12, no B-frames, so any frame is at most 11 decodes from a keyframe.
-    pub fn review_args(self) -> Vec<&'static str> {
-        let mut a = vec!["-c:v", self.name()];
-        a.extend_from_slice(match self {
-            Encoder::VideoToolbox => &["-b:v", "24M", "-maxrate", "40M", "-bufsize", "48M", "-profile:v", "high", "-allow_sw", "1"][..],
-            Encoder::Nvenc => &["-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-profile:v", "high"],
-            Encoder::Qsv => &["-global_quality", "20", "-profile:v", "high"],
-            Encoder::Amf => &["-quality", "quality", "-rc", "cqp", "-qp_i", "18", "-qp_p", "20"],
-            Encoder::MediaFoundation => &["-b:v", "24M"],
-            Encoder::OpenH264 => &["-b:v", "24M", "-allow_skip_frames", "0"],
-            Encoder::X264 => &["-preset", "veryfast", "-crf", "16", "-profile:v", "high", "-x264-params", "keyint=12:min-keyint=12:scenecut=0:bframes=0"],
-        });
-        a.extend_from_slice(&["-g", "12", "-bf", "0"]);
+    /// The review copy: GOP 12, no B-frames, so any frame is at most 11
+    /// decodes from a keyframe. `kbps` is the average rate (see `review_kbps`).
+    pub fn review_args(self, kbps: u32) -> Vec<String> {
+        let mut a = self.rate_args(kbps);
+        if matches!(self, Encoder::X264) {
+            a.extend(["-x264-params".into(), "keyint=12:min-keyint=12:scenecut=0:bframes=0".into()]);
+        }
+        if !matches!(self, Encoder::MediaFoundation | Encoder::OpenH264) {
+            a.extend(["-profile:v".into(), "high".into()]);
+        }
+        a.extend(["-g", "12", "-bf", "0"].map(String::from));
         a
     }
 
     /// The scrub copy: every frame a keyframe, small.
-    pub fn scrub_args(self) -> Vec<&'static str> {
-        let mut a = vec!["-c:v", self.name()];
-        a.extend_from_slice(match self {
-            Encoder::VideoToolbox => &["-b:v", "8M", "-allow_sw", "1"][..],
-            Encoder::Nvenc => &["-preset", "p4", "-rc", "vbr", "-cq", "25", "-b:v", "0"],
-            Encoder::Qsv => &["-global_quality", "26"],
-            Encoder::Amf => &["-rc", "cqp", "-qp_i", "24", "-qp_p", "24"],
-            Encoder::MediaFoundation => &["-b:v", "8M"],
-            Encoder::OpenH264 => &["-b:v", "8M", "-allow_skip_frames", "0"],
-            Encoder::X264 => &["-preset", "veryfast", "-crf", "24"],
-        });
-        a.extend_from_slice(&["-g", "1", "-bf", "0"]);
+    pub fn scrub_args(self, kbps: u32) -> Vec<String> {
+        let mut a = self.rate_args(kbps);
+        a.extend(["-g", "1", "-bf", "0"].map(String::from));
         a
     }
+
+    /// An average bitrate with a ceiling, the same way on every encoder, so a
+    /// copy's size is predictable (a feature-length cut has to fit in a team folder).
+    fn rate_args(self, kbps: u32) -> Vec<String> {
+        let (avg, max, buf) = (format!("{kbps}k"), format!("{}k", kbps * 8 / 5), format!("{}k", kbps * 2));
+        let mut a: Vec<String> = vec!["-c:v".into(), self.name().into()];
+        let rest: Vec<&str> = match self {
+            Encoder::VideoToolbox => vec!["-b:v", &avg, "-maxrate", &max, "-bufsize", &buf, "-allow_sw", "1"],
+            Encoder::Nvenc => vec!["-preset", "p5", "-rc", "vbr", "-b:v", &avg, "-maxrate", &max, "-bufsize", &buf],
+            Encoder::Qsv => vec!["-b:v", &avg, "-maxrate", &max, "-bufsize", &buf],
+            Encoder::Amf => vec!["-quality", "quality", "-rc", "vbr_peak", "-b:v", &avg, "-maxrate", &max],
+            Encoder::MediaFoundation => vec!["-b:v", &avg],
+            Encoder::OpenH264 => vec!["-b:v", &avg, "-allow_skip_frames", "0"],
+            Encoder::X264 => vec!["-preset", "veryfast", "-crf", "20", "-maxrate", &max, "-bufsize", &buf],
+        };
+        a.extend(rest.into_iter().map(String::from));
+        a
+    }
+}
+
+/// Bits per pixel per frame for each copy. 1080p at 24 fps comes to about 10
+/// Mbit/s for review and about 2 Mbit/s for the 640-wide scrub copy.
+pub fn review_kbps(width: u32, height: u32, fps: f64) -> u32 {
+    kbps(width, height, fps, 0.2, 2_500, 40_000)
+}
+
+pub fn scrub_kbps(width: u32, height: u32, fps: f64) -> u32 {
+    kbps(width, height, fps, 0.4, 800, 8_000)
+}
+
+fn kbps(width: u32, height: u32, fps: f64, bpp: f64, lo: u32, hi: u32) -> u32 {
+    let fps = if fps.is_finite() && fps > 0.0 { fps.min(120.0) } else { 24.0 };
+    ((width as f64 * height as f64 * fps * bpp / 1000.0).round() as u32).clamp(lo, hi)
 }
 
 pub struct Tools {
@@ -123,12 +145,28 @@ pub fn command(path: &Path) -> Command {
     c
 }
 
-fn works(ffmpeg: &Path, enc: Encoder) -> bool {
+/// Encode a few black frames with `enc`. The frames come in on stdin as raw
+/// video: the bundled Mac ffmpeg has no input devices (no lavfi), and this test
+/// must not depend on anything a review copy doesn't need.
+pub fn works(ffmpeg: &Path, enc: Encoder) -> bool {
+    const W: usize = 320;
+    const H: usize = 240;
     let mut c = command(ffmpeg);
-    c.args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=320x240:r=24", "-frames:v", "3"]);
-    c.args(enc.review_args());
-    c.args(["-f", "null", "-"]).stdout(Stdio::null()).stderr(Stdio::null());
-    c.status().map(|s| s.success()).unwrap_or(false)
+    c.args(["-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "320x240", "-r", "24", "-i", "pipe:0", "-frames:v", "3"]);
+    c.args(enc.review_args(2_000));
+    c.args(["-f", "null", "-"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    let Ok(mut child) = c.spawn() else { return false };
+    if let Some(mut input) = child.stdin.take() {
+        // black in video range: Y 16, U and V 128
+        let mut frame = vec![16u8; W * H];
+        frame.resize(W * H * 3 / 2, 128);
+        for _ in 0..3 {
+            if input.write_all(&frame).is_err() {
+                break; // it gave up early; its exit status says why
+            }
+        }
+    }
+    child.wait().map(|s| s.success()).unwrap_or(false)
 }
 
 static TOOLS: OnceLock<Result<Tools, String>> = OnceLock::new();

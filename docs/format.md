@@ -12,18 +12,20 @@ The AGENTS.md that Cerno writes into every `cerno-data/` folder is the reference
   cerno-data/
     project.json                 { format, id, name, live, createdAt }, written once
     AGENTS.md
-    media/<id16>/                review.mp4, scrub.mp4, poster.jpg, strip.jpg, still.jpg, meta.json, claim-<device16>.json
+    media/<id16>/                review.mp4, scrub.mp4, audio.m4a, poster.jpg, strip.jpg, still.jpg, meta.json, claim-<device16>.json
     notes/<pub16>.jsonl          one computer's signed events, append only
     notes/client-<share16>.jsonl a client link's events, copied in by the computer that made the link
 ```
 
 - `meta.json` is written last, so a folder with `meta.json` has a complete set of review copies.
+- `review.mp4` is H.264 up to 1920 px wide at about 0.2 bits per pixel per frame (about 10 Mbit/s for 1080p at 24 fps), GOP 12, no B-frames, with AAC sound. `scrub.mp4` is 640 px wide, all keyframes, about 2 Mbit/s; items longer than 20 minutes have none (`"scrub": false` in meta.json) and scrub on the review copy. `audio.m4a` is the sound on its own (`"audio": "audio.m4a"`), so a long item streams its sound instead of decoding it all into memory. Copies made by 0.1.0 have neither field.
+- meta.json's `source` is `{ name, size, path }`. A computer where the original is online only (Drive's streaming mode) can't read it for its id, so it looks for a meta.json with the same `path` and `size` (or `name` and `size`, if the file moved) and plays those copies. The player reads review copies a GOP at a time (byte ranges through `cmedia://`), so a feature-length cut never sits in memory.
 - A claim is refreshed every 30 seconds while ffmpeg runs and counts as stale after 3 minutes. Another computer takes over only a stale claim, and only for a file it has locally.
 - Rust refuses writes outside `cerno-data/`, refuses to overwrite `project.json`, and appends only to this computer's own notes file.
 
 ### Shots and versions
 
-`src/lib/shots.ts` groups files by name. `sh010_anim_v003.mov`, `sh010 anim v3.mp4` and `sh010_anim.v003.mov` are all version 3 of shot `sh010_anim` (in the same folder). Numbered images in one folder (`comp.0001.png` … `comp.0120.png`) make one image sequence; a sequence in a `v003/` folder takes its version from the folder. A file with no version in its name is v1 of its own shot. EXR files are listed, but ffmpeg's color handling for them is basic (no OCIO).
+`src/lib/shots.ts` groups files by name. `sh010_anim_v003.mov`, `sh010 anim v3.mp4` and `sh010_anim.v003.mov` are all version 3 of shot `sh010_anim` (in the same folder). The first version in a name counts and the rest of the name is a note about that version, and dates (`2026-12-15`, `20261215`, `261215`) aren't part of the shot: `Cut_2026-12-14_v69_reel2.mp4` and `Cut_2026-12-15_v70_Reel_01_v09.mp4` are versions 69 and 70 of shot `Cut`. Labels keep the name's own digits (`v69`, `v003`). Numbered images in one folder (`comp.0001.png` … `comp.0120.png`) make one image sequence; a sequence in a `v003/` folder takes its version from the folder. A file with no version in its name is v1 of its own shot. EXR files are listed, but ffmpeg's color handling for them is basic (no OCIO).
 
 ### Content ids
 

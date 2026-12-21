@@ -163,7 +163,9 @@ pub fn read_notes(root: &Path) -> Vec<(String, String)> {
             continue;
         }
         let Ok(meta) = e.metadata() else { continue };
-        if !meta.is_file() || meta.len() > MAX_NOTES_FILE || crate::scan::online_only(&meta) {
+        // Teammates' notes are often online only here (Drive's streaming mode);
+        // they're small, and reading one fetches it.
+        if !meta.is_file() || meta.len() > MAX_NOTES_FILE {
             continue;
         }
         if let Ok(text) = fs::read_to_string(e.path()) {
@@ -176,7 +178,7 @@ pub fn read_notes(root: &Path) -> Vec<(String, String)> {
 
 /// A proxy file's path: `cerno-data/media/<id>/<file>`, for known names only.
 pub fn media_file(root: &Path, id: &str, file: &str) -> Option<PathBuf> {
-    const FILES: [&str; 6] = ["review.mp4", "scrub.mp4", "poster.jpg", "strip.jpg", "still.jpg", "meta.json"];
+    const FILES: [&str; 7] = ["review.mp4", "scrub.mp4", "audio.m4a", "poster.jpg", "strip.jpg", "still.jpg", "meta.json"];
     (is_hex(id, 16) && FILES.contains(&file)).then(|| root.join(DATA).join("media").join(id).join(file))
 }
 
@@ -211,4 +213,27 @@ pub fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String
         }
     }
     Err("Too many files with that name".into())
+}
+
+/// Bring online-only files down by reading them through, reporting bytes read
+/// of the total. Only when the person asks (a movie can be gigabytes).
+pub fn download(root: &Path, paths: &[String], mut progress: impl FnMut(u64, u64)) -> Result<(), String> {
+    use std::io::Read;
+    let files: Vec<PathBuf> = paths.iter().map(|p| safe_join(root, p)).collect::<Result<_, _>>()?;
+    let total: u64 = files.iter().filter_map(|f| fs::metadata(f).ok()).map(|m| m.len()).sum();
+    let mut done = 0u64;
+    let mut buf = vec![0u8; 8 * 1024 * 1024];
+    progress(0, total);
+    for f in &files {
+        let mut file = fs::File::open(f).map_err(|e| format!("Couldn't download {}: {e}", f.display()))?;
+        loop {
+            let n = file.read(&mut buf).map_err(|e| format!("The download stopped: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            done += n as u64;
+            progress(done, total);
+        }
+    }
+    Ok(())
 }

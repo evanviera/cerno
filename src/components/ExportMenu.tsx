@@ -19,7 +19,7 @@ async function framesFor(backend: Backend, project: Project, rows: ReturnType<ty
         for (const n of row.notes) out.set(n.id, `data:image/png;base64,${b64(await frameImage(img, n.drawing, 640))}`);
         continue;
       }
-      const review = await backend.readMedia(project.root, row.item.id, "review.mp4");
+      const review = await backend.mediaSource(project.root, row.item.id, "review.mp4");
       if (!review) continue;
       const player = await Player.load({ review, fps: row.meta.fps }, { maxFrames: 24 });
       for (const n of row.notes) {

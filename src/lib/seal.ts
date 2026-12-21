@@ -139,3 +139,100 @@ export async function openFile(sealed: Uint8Array, key: Uint8Array, name: string
   }
   return out;
 }
+
+/** Bytes that arrive in pieces, taken out in exact lengths. */
+class Pending {
+  private parts: Uint8Array[] = [];
+  length = 0;
+
+  push(bytes: Uint8Array) {
+    if (!bytes.length) return;
+    this.parts.push(bytes);
+    this.length += bytes.length;
+  }
+
+  take(n: number): Uint8Array<ArrayBuffer> {
+    const out = new Uint8Array(n);
+    let at = 0;
+    while (at < n) {
+      const p = this.parts[0];
+      const k = Math.min(p.length, n - at);
+      out.set(p.subarray(0, k), at);
+      at += k;
+      if (k === p.length) this.parts.shift();
+      else this.parts[0] = p.subarray(k);
+    }
+    this.length -= n;
+    return out;
+  }
+}
+
+/** The sealed size of a file of `plain` bytes. */
+export function sealedSize(plain: number): number {
+  return HEADER + plain + Math.max(1, Math.ceil(plain / CHUNK)) * TAG;
+}
+
+/**
+ * Seal a file read a block at a time, handing back the sealed bytes in pieces
+ * of `piece` bytes (the last may be shorter). The same layout as sealFile, so
+ * a review copy of any length is never held whole.
+ */
+export async function* sealStream(read: (offset: number, length: number) => Promise<Uint8Array>, total: number, key: Uint8Array, name: string, piece: number): AsyncGenerator<Uint8Array> {
+  const k = await aesKey(key, "encrypt");
+  const base = randomBytes(8);
+  const chunks = Math.max(1, Math.ceil(total / CHUNK));
+  const head = new Uint8Array(HEADER);
+  head.set(MAGIC);
+  head.set(base, 4);
+  const dv = new DataView(head.buffer);
+  dv.setUint32(12, CHUNK);
+  dv.setBigUint64(16, BigInt(total));
+  const out = new Pending();
+  out.push(head);
+  const BLOCK = 32;
+  for (let first = 0; first < chunks; first += BLOCK) {
+    const from = first * CHUNK;
+    const block = total ? await read(from, Math.min(total, (first + BLOCK) * CHUNK) - from) : new Uint8Array(0);
+    for (let i = first; i < Math.min(chunks, first + BLOCK); i += 1) {
+      const part = block.subarray((i - first) * CHUNK, Math.min(block.length, (i - first + 1) * CHUNK)) as Uint8Array<ArrayBuffer>;
+      out.push(new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonceFor(base, i), additionalData: aad(name, i, i === chunks - 1) }, k, part)));
+      while (out.length >= piece) yield out.take(piece);
+    }
+  }
+  if (out.length) yield out.take(out.length);
+}
+
+/**
+ * Open a sealed file as it downloads: chunks are checked and opened as they
+ * arrive, so only the plain copy is held. `next` gives the next downloaded
+ * bytes, or null at the end. Throws if anything was changed or is missing.
+ */
+export async function openStream(next: () => Promise<Uint8Array | null>, key: Uint8Array, name: string): Promise<Uint8Array> {
+  const k = await aesKey(key, "decrypt");
+  const pending = new Pending();
+  const fill = async (n: number) => {
+    while (pending.length < n) {
+      const v = await next();
+      if (!v) throw new Error("This file is incomplete.");
+      pending.push(v);
+    }
+  };
+  await fill(HEADER);
+  const head = pending.take(HEADER);
+  if (MAGIC.some((b, i) => head[i] !== b)) throw new Error("Not a sealed file");
+  const dv = new DataView(head.buffer);
+  const size = dv.getUint32(12);
+  const total = Number(dv.getBigUint64(16));
+  if (size < 1) throw new Error("This file is incomplete.");
+  const chunks = Math.max(1, Math.ceil(total / size));
+  const base = head.slice(4, 12);
+  const out = new Uint8Array(total);
+  for (let i = 0; i < chunks; i += 1) {
+    const len = Math.min(size, total - i * size) + TAG;
+    await fill(len);
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonceFor(base, i), additionalData: aad(name, i, i === chunks - 1) }, k, pending.take(len));
+    out.set(new Uint8Array(pt), i * size);
+  }
+  if (pending.length || (await next())) throw new Error("This file is incomplete.");
+  return out;
+}
