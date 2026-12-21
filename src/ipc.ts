@@ -71,6 +71,8 @@ export interface Backend {
   onFullscreen(handler: (on: boolean) => void): () => void;
   /** The cerno:// link the app was started with, once. */
   takeLink(): Promise<string | null>;
+  /** A system notification (someone @mentioned you). Asks for permission the first time. */
+  notify(title: string, body: string): Promise<void>;
 }
 
 export type { ProxyProgress };
@@ -86,6 +88,7 @@ async function tauriBackend(): Promise<Backend> {
   const { listen } = await import("@tauri-apps/api/event");
   const names: Record<BackendEvent, string> = { "folder-changed": "folder:changed", proxy: "proxy:progress", queue: "proxy:queue", menu: "menu", "open-link": "open-link", download: "download:progress" };
   const url = (root: string, id: string, file: string) => convertFileSrc(`${b64url(root)}/${id}/${file}`, "cmedia");
+  let notifyReady: Promise<boolean> | null = null;
   return {
     native: true,
     deviceSecret: () => invoke("device_secret"),
@@ -118,6 +121,11 @@ async function tauriBackend(): Promise<Backend> {
     writePairingCard: (text) => invoke("write_pairing_card", { text }),
     leaveNote: (app, text) => invoke("leave_note", { app, text }),
     openLink: (link) => invoke("open_link", { url: link }),
+    async notify(title, body) {
+      const n = await import("@tauri-apps/plugin-notification");
+      notifyReady ??= (async () => (await n.isPermissionGranted()) || (await n.requestPermission()) === "granted")();
+      if (await notifyReady) n.sendNotification({ title, body });
+    },
     async fullscreen(on) {
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
       await getCurrentWindow().setFullscreen(on);

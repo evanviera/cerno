@@ -44,17 +44,36 @@ interface Props {
 export function TopBar({ shot, item, status, mark, compare, compareWith, onVersion, onStatus, onCompare, allShots, ready, actions }: Props) {
   const others = shot.versions.filter((v) => v.id && v.id !== item.id);
   // Other shots' items that play, newest version first.
-  const elsewhere = allShots.filter((s) => s.key !== shot.key).flatMap((s) => [...s.versions].reverse().filter((v) => v.id && ready(v.id)).map((v) => ({ shot: s, item: v })));
+  const elsewhere = allShots
+    .filter((s) => s.key !== shot.key)
+    .flatMap((s) =>
+      [...s.versions]
+        .reverse()
+        .filter((v) => v.id && ready(v.id))
+        .map((v) => ({ shot: s, item: v }))
+    );
   const fallback = others[others.length - 1]?.id ?? elsewhere[0]?.item.id;
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    tabs.current?.querySelector(".version.is-on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [item.id]);
   return (
     <header className="top-bar">
       <div className="top-title">
         <span className="top-shot" data-testid="shot-title">
           {shot.name}
         </span>
-        <div className="versions" role="tablist" aria-label="Versions">
+        <div className="versions" ref={tabs} role="tablist" aria-label="Versions">
           {shot.versions.map((v) => (
-            <button key={v.id || v.name} role="tab" aria-selected={v.id === item.id} className={`version ${v.id === item.id ? "is-on" : ""} ${v.id === compareWith ? "is-compare" : ""}`} data-testid="version" onClick={() => onVersion(v)} title={v.name}>
+            <button
+              key={v.id || v.name}
+              role="tab"
+              aria-selected={v.id === item.id}
+              className={`version ${v.id === item.id ? "is-on" : ""} ${v.id === compareWith ? "is-compare" : ""}`}
+              data-testid="version"
+              onClick={() => onVersion(v)}
+              title={v.name}
+            >
               {v.label}
             </button>
           ))}

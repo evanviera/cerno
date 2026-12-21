@@ -6,7 +6,7 @@ import { bytesToHex, randomBytes } from "@noble/hashes/utils.js";
 // written once by the first computer and then only read.
 
 export const DATA_DIR = "cerno-data";
-export const FORMAT_VERSION = 3;
+export const FORMAT_VERSION = 4;
 
 export const paths = {
   project: `${DATA_DIR}/project.json`,
@@ -16,7 +16,7 @@ export const paths = {
   clientNotes: (share: string) => `${DATA_DIR}/notes/client-${share}.jsonl`
 };
 
-export const PROXY_FILES = { review: "review.mp4", scrub: "scrub.mp4", poster: "poster.jpg", strip: "strip.jpg", still: "still.jpg", meta: "meta.json" } as const;
+export const PROXY_FILES = { review: "review.mp4", scrub: "scrub.mp4", wave: "wave.bin", poster: "poster.jpg", strip: "strip.jpg", still: "still.jpg", meta: "meta.json" } as const;
 
 export interface ProjectFile {
   format: number;
@@ -59,12 +59,14 @@ never modified. Format version ${FORMAT_VERSION}.
 - \`media/<id>/\`: review proxies made by the computer that added the file.
   \`<id>\` is a content id: 16 hex chars of xxh3 over the file size, the first MiB and the last MiB
   (sequences: over the frame count and the first and last frames). Renamed or moved files keep it.
-  - \`meta.json\`: { format, id, kind, frames, fps: [num, den], width, height, timecode?, hasAudio, audio?, scrub?, codec,
+  - \`meta.json\`: { format, id, kind, frames, fps: [num, den], width, height, timecode?, hasAudio, audio?, scrub?, wave?, codec,
     source: { name, size, path }, encoder, app, madeAt }
   - \`review.mp4\`: H.264, up to 1920 px wide, source frame rate, GOP 12, no B-frames, AAC audio.
   - \`scrub.mp4\`: 640 px wide (384 for items over 20 minutes), every frame a keyframe, no audio, the same frames as
     review.mp4. Copies made by 0.1.1 have none for items over 20 minutes (\`scrub: false\`) until a computer adds one.
   - \`audio.m4a\`: the sound on its own (\`audio: "audio.m4a"\`), for streaming long items.
+  - \`wave.bin\`: the sound's waveform (\`wave: true\`): one byte per bucket, 0–255 (square-rooted peak level),
+    buckets spread evenly over the item (50 a second, 512 to 8192 of them).
   - \`poster.jpg\`, \`strip.jpg\` (20 frames side by side), \`still.jpg\` for stills.
   - \`claim-<device>.json\`: { device, name, at } while a computer is making the proxy (stale after 3 minutes).
 - \`notes/<device>.jsonl\`: one computer's events, one JSON object per line, append only.
@@ -86,6 +88,7 @@ profile { email? } (name is the event's name).
 Frames are 0-based indexes into the proxy (the source's frames, in order). Drawings are strokes
 { tool: pen|arrow|line|rect|ellipse|text, color, width, points: [[x, y]...], text? } with x and y from 0 to 1
 across the frame and width as a fraction of its height. Only an author's own edit or delete counts.
+An "@Name" in a note's or reply's text mentions that person (a full name or its first word); it's only text.
 
 To add a note as an agent you would need your own key; it's simpler to ask a person to add it in Cerno.
 `;

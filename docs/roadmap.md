@@ -31,7 +31,7 @@ Tick items as they land. Design and reasons: `docs/plan.md`.
 - [x] Statuses (In review, Needs changes, Approved) and who approved
 - [x] Review lists
 - [x] Notes from earlier versions shown faded
-- [x] Export: CSV for editors, a printable page with each note's frame (save as PDF)
+- [x] Export: CSV for editors, a printable page with each note's frame (a real PDF from 0.2.0)
 - [x] Sign-in with the Forme email code (account service run by Atrium's relay)
 
 ## 0.3 Live sessions
@@ -96,9 +96,23 @@ Evan, after 0.1.2: dragging still feels laggy even inside the buffer, and featur
 - [x] The frame number has a fixed width, so the timeline bar never shifts while dragging
 - [x] The benchmark measures how far the playhead and the picture each trail the pointer (`headBehind`, `meanBehind`)
 
-## Next (agreed Dec 21, after 0.1.3)
+## 0.2.0 UI/UX pass and the SyncSketch gaps
 
-From the SyncSketch comparison: guides and mattes, zoom and full screen, jump to a frame or timecode, compare any two items, play a list back to back, a sound waveform on the timeline, @mentions, a one-click PDF, annotated-frames export.
+Evan, Dec 21: show preparing progress (not just "waiting to prepare"), resizable panels, list only what can be reviewed, a full UI/UX pass, and the nine features agreed from the SyncSketch comparison.
+
+- [x] Only reviewable files: movies are checked for a picture (ffprobe on the header, four at a time, never online-only files) before they're listed; the verdict is kept on this computer; sound-only, unreadable and failed files fold away under "N files can't be reviewed" with Try again / Check again
+- [x] Preparing: a bar with percent and time left on the shot and on the stage, "Preparing X" at the top of the list, the line in order ("Up next", "In line · 2 ahead"), "Prepare this next"; new items go ahead of upgrade jobs (scrub copies, waveforms)
+- [x] Resizable shot list and notes panel (drag, double-click for the default, arrow keys), widths personal
+- [x] Guides and mattes: 2.39, 2, 1.85, 16:9, 4:3, 1:1, 4:5, 9:16 mattes with their opacity, thirds, title/action safe, center cross (Shift+G)
+- [x] Zoom and pan: pinch or Ctrl/⌘-wheel around the pointer, =/−, Z fit, Shift+Z 100%, double-click 200%, drag or two-finger pan; full screen (F, Esc)
+- [x] Go to a frame or timecode (G or click the readout): 120, +12, −24, 5s, 01:00:10:12
+- [x] Compare any two items, not just versions of one shot ("Another shot" in Compare)
+- [x] Play a list through, one after another (Shift+P)
+- [x] Waveform under the timeline (`wave.bin`, format 4; older copies get one in the background)
+- [x] @mentions: a picker as you type "@", names highlighted (yours more), "For me" in Notes, an "@" on shots with an unread mention, a system notification when one arrives (Settings to turn off). Mentions are only text, so no event change
+- [x] One-click PDF summary: a cover with every version's status and open notes, then each note with its frame and drawing
+- [x] Frames with drawings as a ZIP (PNG per note, plus notes.csv)
+- [x] Polish: the top bar keeps the name and versions readable at narrow widths; clearer empty and waiting states
 
 ## Later
 

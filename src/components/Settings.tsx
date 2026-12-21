@@ -31,7 +31,7 @@ export function Settings({ config, prefs, onConfig, onPrefs, onClose }: Props) {
           <input type="checkbox" checked={prefs.quiet} onChange={(e) => onPrefs({ quiet: e.target.checked })} /> Quiet mode (greys only)
         </label>
 
-        <label className="field-label">Drawings</label>
+        <label className="field-label">Notes and drawings</label>
         <label className="check">
           Keep a drawing on screen for
           <select value={prefs.hold} onChange={(e) => onPrefs({ hold: Number(e.target.value) })}>
@@ -47,6 +47,17 @@ export function Settings({ config, prefs, onConfig, onPrefs, onClose }: Props) {
         </label>
         <label className="check">
           <input type="checkbox" checked={prefs.carryNotes} onChange={(e) => onPrefs({ carryNotes: e.target.checked })} /> Show open notes from earlier versions
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={prefs.notifyMentions} onChange={(e) => onPrefs({ notifyMentions: e.target.checked })} data-testid="notify-mentions" /> Tell me when a note @mentions me
+        </label>
+
+        <label className="field-label">Playback</label>
+        <label className="check">
+          <input type="checkbox" checked={prefs.waveform} onChange={(e) => onPrefs({ waveform: e.target.checked })} data-testid="show-waveform" /> Show the sound's waveform under the timeline
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={prefs.playAll} onChange={(e) => onPrefs({ playAll: e.target.checked })} /> Play on into the next item (Shift+P)
         </label>
 
         <label className="field-label">Client links</label>

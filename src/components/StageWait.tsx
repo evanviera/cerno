@@ -95,11 +95,11 @@ export function StageWait({ item, project, progress }: Props) {
     const ahead = at + (busy ? 1 : 0);
     body = (
       <>
-        <div className="wait-title">{ahead === 0 ? "Up next" : "In line to prepare"}</div>
+        <div className="wait-title">{at === 0 ? "Up next" : "In line to prepare"}</div>
         <div className="wait-name">{item.name}</div>
         <PrepBar pct={0} />
         <div className="wait-sub">
-          <span>{ahead === 0 ? "Starts as soon as the current one is done." : `${ahead} ${ahead === 1 ? "file" : "files"} ahead of it`}</span>
+          <span>{at > 0 ? `${ahead} ${ahead === 1 ? "file" : "files"} ahead of it` : busy ? "Starts as soon as the one being prepared now is done." : "Starts in a moment."}</span>
         </div>
         {at > 0 && (
           <div className="row">

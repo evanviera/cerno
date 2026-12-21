@@ -9,8 +9,9 @@ import { useMedia, type MediaLoader } from "../player/useMedia.js";
 import type { PlayerState } from "../player/player";
 import { statusOf } from "../lib/state.js";
 import { latest, findMedia } from "../lib/shots.js";
-import { markRead, readMarks, PANEL } from "../lib/prefs.js";
-import { Resizer, STAGE_MIN } from "./Resizer.js";
+import { PANEL } from "../lib/prefs.js";
+import { Resizer, STAGE_MIN, useWindowWidth } from "./Resizer.js";
+import { useNoteMarks } from "./useNoteMarks.js";
 import { folderName } from "../lib/folder.js";
 import { ShotList } from "./ShotList.js";
 import { StageWait } from "./StageWait.js";
@@ -44,16 +45,6 @@ interface Props {
   onOpenFolder: () => void;
   onConfig: (c: AppConfig) => void;
   link: { media: string; frame: number } | null;
-}
-
-function useWindowWidth(): number {
-  const [w, setW] = useState(() => window.innerWidth);
-  useEffect(() => {
-    const on = () => setW(window.innerWidth);
-    window.addEventListener("resize", on);
-    return () => window.removeEventListener("resize", on);
-  }, []);
-  return w;
 }
 
 export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, onSettings, onOpenFolder, onConfig, link }: Props) {
@@ -178,21 +169,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
       .map((v) => ({ label: v.label, notes: (state.notes.get(v.id) ?? []).filter((n) => !n.resolved) }));
   }, [prefs.carryNotes, shot, item, state]);
 
-  // Seen these notes.
-  useEffect(() => {
-    if (!item?.id || !notes.length) return;
-    markRead(item.id, Math.max(...notes.map((n) => Math.max(n.at, ...n.replies.map((r) => r.at)))));
-  }, [item?.id, notes]);
-  const marks = useMemo(() => readMarks(), [state, item?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const unread = useCallback(
-    (v: MediaItem) => {
-      const list = v.id ? state.notes.get(v.id) : undefined;
-      if (!list) return false;
-      const newest = Math.max(0, ...list.filter((n) => n.by !== me).flatMap((n) => [n.at, ...n.replies.filter((r) => r.by !== me).map((r) => r.at)]));
-      return newest > (marks[v.id] ?? 0);
-    },
-    [state, me, marks]
-  );
+  const { unread, mentioned, team } = useNoteMarks({ backend, state, shots, me, myName: config.name, current: item?.id || null, notes, notify: prefs.notifyMentions });
 
   const live = useLive({
     roomKey: liveKey?.key ?? project.file?.live ?? null,
@@ -400,6 +377,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           ready={ready}
           poster={poster}
           unread={unread}
+          mentioned={mentioned}
           current={shot?.key ?? null}
           list={list}
           onPick={pick}
@@ -526,6 +504,8 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           frame={frame}
           loop={pstate?.loop ?? null}
           me={me}
+          team={team}
+          myName={config.name}
           pendingStrokes={pending.length}
           activeId={activeNote}
           canWrite={!!item?.id && !!meta}

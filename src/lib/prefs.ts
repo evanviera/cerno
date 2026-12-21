@@ -40,6 +40,8 @@ export interface Prefs {
   playAll: boolean;
   /** The sound's waveform under the timeline. */
   waveform: boolean;
+  /** A system notification when a note @mentions you. */
+  notifyMentions: boolean;
 }
 
 const DEFAULTS: Prefs = {
@@ -62,7 +64,8 @@ const DEFAULTS: Prefs = {
   guideSafe: false,
   guideCenter: false,
   playAll: false,
-  waveform: true
+  waveform: true,
+  notifyMentions: true
 };
 
 /** Panel widths: default, narrowest, widest. */

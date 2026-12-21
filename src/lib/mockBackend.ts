@@ -154,6 +154,11 @@ export function mockBackend(): Backend {
     async takeLink() {
       return null;
     },
+    async notify(title, body) {
+      // Tests read these; the browser build shows nothing.
+      const w = window as unknown as { cernoNotified?: { title: string; body: string }[] };
+      (w.cernoNotified ??= []).push({ title, body });
+    },
     async fullscreen(on) {
       try {
         if (on && !document.fullscreenElement) await document.documentElement.requestFullscreen();

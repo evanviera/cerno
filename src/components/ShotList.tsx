@@ -18,6 +18,8 @@ interface Props {
   ready: (id: string) => boolean;
   poster: (item: MediaItem) => string | null;
   unread: (item: MediaItem) => boolean;
+  /** An unread note that @mentions you. */
+  mentioned?: (item: MediaItem) => boolean;
   current: string | null;
   list: ReviewList | null;
   onPick: (shot: Shot, item?: MediaItem) => void;
@@ -34,7 +36,26 @@ function typeOf(item: MediaItem): string {
 }
 
 /** Memoized: the screen re-renders with every frame while playing or dragging, the list only when its own props change. */
-export const ShotList = memo(function ShotList({ title, shots, state, progress, queue, checking, leftOut, onRetry, onRecheck, ready, poster, unread, current, list, onPick, onPickList, onNewList }: Props) {
+export const ShotList = memo(function ShotList({
+  title,
+  shots,
+  state,
+  progress,
+  queue,
+  checking,
+  leftOut,
+  onRetry,
+  onRecheck,
+  ready,
+  poster,
+  unread,
+  mentioned,
+  current,
+  list,
+  onPick,
+  onPickList,
+  onNewList
+}: Props) {
   const busy = Object.values(progress).some((p) => p.state === "making");
   const [query, setQuery] = useState("");
   const shown = useMemo(() => {
@@ -80,7 +101,7 @@ export const ShotList = memo(function ShotList({ title, shots, state, progress, 
         {shown.length === 0 && <div className="empty">{shots.length ? "Nothing matches." : "No movies or stills in this folder yet. Drop some in and they'll show up here."}</div>}
         {shown.map((s) => {
           const versions = list ? s.versions.filter((v) => list.items.includes(v.id)) : s.versions;
-          const top = list ? versions[versions.length - 1] ?? latest(s) : latest(s);
+          const top = list ? (versions[versions.length - 1] ?? latest(s)) : latest(s);
           const status = top.id ? statusOf(state, top.id) : "review";
           const prep = prepOf(top, progress[top.id], ready(top.id), queue, busy);
           const img = poster(top);
@@ -93,7 +114,13 @@ export const ShotList = memo(function ShotList({ title, shots, state, progress, 
                 <span className="shot-thumb">{img ? <img src={img} alt="" draggable={false} /> : <span className="shot-thumb-empty" />}</span>
                 <span className="shot-text">
                   <span className="shot-name" title={top.paths[0]}>
-                    {unread(top) && <span className="dot is-unread" title="New notes" />}
+                    {mentioned?.(top) ? (
+                      <span className="at-mark" title="A new note mentions you" data-testid="mentioned">
+                        @
+                      </span>
+                    ) : (
+                      unread(top) && <span className="dot is-unread" title="New notes" />
+                    )}
                     <span className="shot-name-text">{s.name}</span>
                   </span>
                   <span className="shot-meta">

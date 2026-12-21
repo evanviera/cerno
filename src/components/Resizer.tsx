@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 // The shot list and the notes panel are as wide as the person drags them
 // (double-click an edge for the default). Widths are personal (prefs).
@@ -62,4 +62,14 @@ export function Resizer({ side, width, def, min, max, onWidth }: Props) {
       }}
     />
   );
+}
+
+export function useWindowWidth(): number {
+  const [w, setW] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const on = () => setW(window.innerWidth);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return w;
 }

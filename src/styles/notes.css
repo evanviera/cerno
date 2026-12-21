@@ -237,3 +237,53 @@
   color: var(--ui-text-faint);
   font-size: var(--ui-text-xs);
 }
+
+/* @mentions: a name in blue text; yours on a soft blue, and the note gets a thin blue edge. */
+.mention {
+  color: var(--ui-accent-text);
+  font-weight: var(--ui-weight-medium);
+}
+
+.mention.is-me {
+  padding: 0 2px;
+  background: var(--ui-accent-soft);
+  border-radius: var(--ui-radius-sm);
+}
+
+.note.is-for-me {
+  box-shadow: inset 2px 0 0 var(--ui-accent);
+}
+
+.mention-wrap {
+  position: relative;
+}
+
+.mention-list {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  min-width: 200px;
+  margin: 0;
+  padding: var(--ui-space-2);
+  list-style: none;
+  background: var(--ui-surface-raised);
+  border: 1px solid var(--ui-border-soft);
+  border-radius: var(--ui-radius-sm);
+  box-shadow: var(--ui-shadow);
+}
+
+.mention-list li {
+  display: flex;
+  gap: var(--ui-space-3);
+  align-items: center;
+  padding: var(--ui-space-3) var(--ui-space-4);
+  font-size: var(--ui-text-sm);
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+}
+
+.mention-list li.is-on {
+  color: var(--ui-text-strong);
+  background: var(--ui-selection);
+}

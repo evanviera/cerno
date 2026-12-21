@@ -24,8 +24,7 @@ export function prepOf(item: MediaItem, progress: ProxyProgress | undefined, rea
   if (progress?.state === "offline") return { text: "Online only" };
   const at = queue.filter((j) => j.kind !== "scrub").findIndex((j) => j.id === item.id);
   if (at >= 0) {
-    const ahead = at + (busy ? 1 : 0);
-    return { text: ahead === 0 ? "Up next" : `In line · ${ahead} ahead` };
+    return { text: at === 0 ? "Up next" : `In line · ${at + (busy ? 1 : 0)} ahead` };
   }
   if (!progress) return { text: item.kind === "sequence" ? "Needs a frame rate" : item.local ? "Waiting to prepare" : "Being prepared elsewhere" };
   return { text: "Waiting to prepare" };

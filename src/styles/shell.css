@@ -417,6 +417,8 @@ body.is-resizing * {
 }
 
 .top-shot {
+  flex: 0 1 auto;
+  min-width: 48px;
   overflow: hidden;
   color: var(--ui-text-strong);
   font-weight: var(--ui-weight-semibold);
@@ -424,13 +426,22 @@ body.is-resizing * {
   white-space: nowrap;
 }
 
+/* Many versions, or a narrow window: the versions scroll sideways, the name shortens. */
 .versions {
   display: flex;
+  flex: 0 1 auto;
   gap: var(--ui-space-1);
+  min-width: 0;
   overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.versions::-webkit-scrollbar {
+  display: none;
 }
 
 .version {
+  flex: none;
   height: 26px;
   padding: 0 var(--ui-space-4);
   color: var(--ui-text-muted);
@@ -460,6 +471,7 @@ body.is-resizing * {
 
 .top-actions {
   display: flex;
+  flex: none;
   gap: var(--ui-space-3);
   align-items: center;
 }
@@ -553,4 +565,13 @@ body.is-resizing * {
   height: var(--ui-size-dot);
   background: var(--ui-success);
   border-radius: var(--ui-radius-pill);
+}
+
+/* An unread note that @mentions you: a small blue "@" where the unread dot goes. */
+.at-mark {
+  flex: none;
+  color: var(--ui-accent-text);
+  font-size: var(--ui-text-xs);
+  font-weight: var(--ui-weight-semibold);
+  line-height: 1;
 }

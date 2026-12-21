@@ -85,17 +85,24 @@ export function paintStrokes(ctx: CanvasRenderingContext2D, strokes: Stroke[], w
   ctx.restore();
 }
 
+/** A frame with its drawing on a canvas, no wider than `maxWidth`. */
+export function frameCanvas(bmp: ImageBitmap | HTMLImageElement, strokes: Stroke[], maxWidth = 1920): HTMLCanvasElement {
+  const scale = Math.min(1, maxWidth / bmp.width);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bmp.width * scale);
+  canvas.height = Math.round(bmp.height * scale);
+  const ctx = canvas.getContext("2d")!;
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  paintStrokes(ctx, strokes, canvas.width, canvas.height);
+  return canvas;
+}
+
+export async function canvasBytes(canvas: HTMLCanvasElement, type = "image/png", quality?: number): Promise<Uint8Array> {
+  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, type, quality));
+  return new Uint8Array(await (blob ?? new Blob()).arrayBuffer());
+}
+
 /** A frame with its drawing, as a PNG. */
 export async function frameImage(bmp: ImageBitmap | HTMLImageElement, strokes: Stroke[], maxWidth = 1920): Promise<Uint8Array> {
-  const scale = Math.min(1, maxWidth / bmp.width);
-  const w = Math.round(bmp.width * scale);
-  const h = Math.round(bmp.height * scale);
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d")!;
-  ctx.drawImage(bmp, 0, 0, w, h);
-  paintStrokes(ctx, strokes, w, h);
-  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
-  return new Uint8Array(await (blob ?? new Blob()).arrayBuffer());
+  return canvasBytes(frameCanvas(bmp, strokes, maxWidth));
 }
