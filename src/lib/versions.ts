@@ -92,14 +92,14 @@ const digitsOf = (w: string) => w.replace(/\D+/g, " ").trim();
 /** Does the name already say this folder word? "040" and "sh0070" are both in "seq310_040_s0070". */
 const saidIn = (key: string[], w: string) => key.some((k) => k === w || k.includes(w) || (/\d{2}/.test(w) && digitsOf(k) === digitsOf(w)));
 
+/** "2026-12-18", "v003" and "to client" say nothing about what's inside; "ep101" and "sh020" do. */
+const saysSomething = (folder: string) => folderWords(folder).some((w) => !NEUTRAL.has(w) && !VERSION_WORD.test(w) && !/^\d{1,2}$/.test(w));
+
 function scopeOf(dir: string, info: NameInfo): string {
   const segments = dir.split("/").filter(Boolean);
   if (!saysWhich(info)) {
     // "comp", "Cut": the folder says which one, leaving out dates, versions and delivery folders.
-    const kept = segments.filter((s) => {
-      const ws = folderWords(s);
-      return ws.some((w) => !NEUTRAL.has(w) && !VERSION_WORD.test(w) && !/^\d{1,2}$/.test(w));
-    });
+    const kept = segments.filter(saysSomething);
     return kept.join("/").toLowerCase();
   }
   const telling = new Set<string>();
@@ -397,6 +397,24 @@ export function parseNumber(text: string): number[] {
   return m ? m[1].split(".").map(Number) : [];
 }
 
+/** Two shots called "sh020_comp" (ep101/ and ep102/) say which is which, wherever only the name shows. */
+function tellApart(shots: Shot[]): void {
+  const byName = new Map<string, Shot[]>();
+  for (const s of shots) byName.set(s.name, [...(byName.get(s.name) ?? []), s]);
+  for (const alike of byName.values()) {
+    if (alike.length < 2) continue;
+    const folders = alike.map((s) => s.dir.split("/").filter(Boolean));
+    alike.forEach((s, i) => {
+      const own = folders[i].filter((f) => folders.some((other) => !other.includes(f)));
+      const folder = own.find(saysSomething) ?? own[own.length - 1];
+      if (!folder) return;
+      s.base ??= s.name;
+      s.part = [s.part, folder].filter(Boolean).join(" · ");
+      s.name = `${s.name} · ${folder}`;
+    });
+  }
+}
+
 // ---- all of it ----
 
 export function groupVersions(drafts: Draft[], ids: Record<string, string> = {}, seconds: Record<string, number> = {}, fixes: Fixes = NO_FIXES): Grouped {
@@ -489,6 +507,7 @@ export function groupVersions(drafts: Draft[], ids: Record<string, string> = {},
       fixed: group.some((it) => !!fixOf(it) || typed(it))
     });
   }
+  tellApart(shots);
   shots.sort((a, b) => a.dir.localeCompare(b.dir, undefined, { numeric: true }) || a.name.localeCompare(b.name, undefined, { numeric: true }));
 
   const asked = new Set<string>();

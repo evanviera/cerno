@@ -131,7 +131,12 @@ export function VersionsDialog({ shot, shots, maybe, poster, onFix, onClose }: P
       </div>
       <div className="dialog-actions">
         {shot.fixed && (
-          <button className="btn" data-testid="automatic" onClick={() => onFix(automatic(shot), "Back to automatic")}>
+          <button
+            className="btn"
+            data-testid="automatic"
+            title="Undo every change made to this shot by hand: numbers, combined and separated files"
+            onClick={() => onFix(automatic(shot), "Back to automatic")}
+          >
             Back to automatic
           </button>
         )}

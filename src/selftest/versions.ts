@@ -38,12 +38,11 @@ async function settled() {
 
 async function listing() {
   const out: { shot: string; versions: string[] }[] = [];
-  for (const name of names()) {
-    shotRows()
-      .find((el) => el.dataset.shot === name)
-      ?.click();
+  for (let i = 0; i < shotRows().length; i += 1) {
+    const row = shotRows()[i];
+    row.click();
     await sleep(150);
-    out.push({ shot: name, versions: tabs() });
+    out.push({ shot: row.dataset.shot ?? "", versions: tabs() });
   }
   return out;
 }

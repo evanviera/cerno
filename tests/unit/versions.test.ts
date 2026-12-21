@@ -85,6 +85,15 @@ describe("versions of one shot, or different things", () => {
     });
     expect(maybe).toEqual([]);
   });
+  it("says which folder when two shots have the same name", () => {
+    expect(shape(group({ "ep101/2026-12-18/sh010_comp_v001.mov": 3, "ep102/2026-12-19/sh010_comp_v002.mov": 3, "ep102/sh020_comp_v001.mov": 3 }).shots)).toEqual({
+      "sh010_comp · ep101": ["v001"],
+      "sh010_comp · ep102": ["v002"],
+      sh020_comp: ["v001"]
+    });
+    const [s] = group({ "sh010/comp_v001.mov": 3, "sh020/comp_v002.mov": 3 }).shots;
+    expect(s).toMatchObject({ name: "comp · sh010", base: "comp", part: "sh010" });
+  });
   it("takes a remark on a version as a version, by its length", () => {
     const names = (s: (number | null)[]) => ({ "a/sh010_v001.mov": s[0], "a/sh010_v002_warmer.mov": s[1], "a/sh010_v003_fixhand.mov": s[2] });
     expect(shape(group(names([4, 4, 5])).shots)).toEqual({ sh010: ["v001", "v002", "v003"] });
@@ -229,6 +238,13 @@ describe("corrections, as events in the folder", () => {
     const v = find(d.now().shots, "sh010_anim").versions[0];
     expect(shape(d.do(setNumber(v, "v7"))).sh010_anim).toEqual(["v002", "v007"]);
     expect(shape(d.do(setNumber(v, ""))).sh010_anim).toEqual(["v001", "v002"]);
+  });
+  it("setting a number leaves a combined shot combined", () => {
+    const d = desk();
+    const before = d.now().shots;
+    const [s] = d.do(combine(find(before, "sh010_anim"), find(before, "sh010_performance"))).filter((x) => x.name === "sh010_anim");
+    expect(shape(d.do(setNumber(s.versions[2], "9"))).sh010_anim).toEqual(["v001", "v002", "v009"]);
+    expect(shape(d.do(setNumber(s.versions[2], ""))).sh010_anim).toEqual(["v001", "v002", "v003"]);
   });
   it("offers the shots most alike first", () => {
     const { shots } = desk().now();
