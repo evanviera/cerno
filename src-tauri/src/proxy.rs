@@ -141,6 +141,15 @@ impl Maker {
                 let _ = a.emit("proxy:progress", p);
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(&w, &device, &send)));
+            // An upgrade (a scrub copy, a waveform) that fails leaves the item as it was: it still plays.
+            let result = match result {
+                Ok(Err(e)) if is_upgrade(&w.job.kind) => {
+                    eprintln!("cerno: {} for {} didn't work: {e}", w.job.kind, id);
+                    Ok(Ok(false))
+                }
+                Err(_) if is_upgrade(&w.job.kind) => Ok(Ok(false)),
+                other => other,
+            };
             match result {
                 Ok(Ok(true)) => send(Progress { id, state: "ready", ..Default::default() }),
                 Ok(Ok(false)) => {}

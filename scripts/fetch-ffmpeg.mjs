@@ -90,11 +90,17 @@ function checkShipped(ff) {
   const filters = list("filters");
   const muxers = list("muxers");
   const missing = [
-    ...["aac", "mjpeg"].filter((e) => !encoders.includes(` ${e} `)),
-    ...["scale", "split", "setpts", "setsar", "hstack", "format"].filter((f) => !filters.includes(` ${f} `)),
-    ...["mp4", "image2", "null"].filter((m) => !new RegExp(`\\s${m}\\s`).test(muxers))
+    ...["aac", "mjpeg", "pcm_s16le"].filter((e) => !encoders.includes(` ${e} `)),
+    ...["scale", "split", "setpts", "setsar", "hstack", "format", "aresample"].filter((f) => !filters.includes(` ${f} `)),
+    ...["mp4", "image2", "null", "s16le"].filter((m) => !new RegExp(`\\s${m}\\s`).test(muxers))
   ];
   if (missing.length) throw new Error(`The bundled ffmpeg is missing ${missing.join(", ")}, which Cerno needs to make review copies.`);
+  // Exactly what ffmpeg::wave does (raw samples out), on a second of sound in.
+  const tone = Buffer.alloc(8000 * 2);
+  for (let i = 0; i < 8000; i += 1) tone.writeInt16LE(Math.round(8000 * Math.sin(i / 3)), i * 2);
+  const raw = execFileSync(ff, ["-hide_banner", "-loglevel", "error", "-f", "s16le", "-ar", "8000", "-ac", "1", "-i", "pipe:0", "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "4000", "-f", "s16le", "-"], { input: tone });
+  if (raw.length < 4000) throw new Error(`The bundled ffmpeg made ${raw.length} bytes of sound for the waveform (expected about 8000).`);
+  console.log("ffmpeg: waveform samples");
   if (triple.includes("apple-darwin") && process.arch === "arm64") {
     // Exactly what ffmpeg::works does: raw frames on stdin into VideoToolbox.
     const frame = Buffer.alloc((320 * 240 * 3) / 2, 128);
