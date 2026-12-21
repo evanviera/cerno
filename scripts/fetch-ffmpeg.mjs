@@ -20,10 +20,15 @@ const target = (name) => join(bin, `${name}-${triple}${ext}`);
 const ready = (name) => existsSync(target(name)) && statSync(target(name)).size > 0;
 
 if (ready("ffmpeg") && ready("ffprobe")) {
-  console.log(`ffmpeg for ${triple} is already in src-tauri/binaries.`);
   // Still check it: a copy left by an older build may not do what this one needs.
-  checkShipped(target("ffmpeg"));
-  process.exit(0);
+  try {
+    checkShipped(target("ffmpeg"));
+    console.log(`ffmpeg for ${triple} is already in src-tauri/binaries.`);
+    process.exit(0);
+  } catch (e) {
+    console.warn(`The ffmpeg in src-tauri/binaries won't do (${e.message.split("\n")[0]}); getting a new one.`);
+    for (const n of ["ffmpeg", "ffprobe"]) rmSync(target(n), { force: true });
+  }
 }
 /** BtbN's LGPL build of an FFmpeg release branch (8.1 if it's still there,
  *  else the newest branch they publish; their "latest" release rolls). */
