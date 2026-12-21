@@ -58,4 +58,27 @@ describe("buffered", () => {
     expect(heldBytes(b)).toBeLessThanOrEqual(8 * MB);
     b.close();
   });
+
+  it("reads ahead only within its reach, and keeps what it read up to the budget", async () => {
+    const size = 64 * MB;
+    const { src } = slowSource(size, 1);
+    const b = buffered(src, 32 * MB, 6 * MB);
+    // (The two readers have already started on the first pieces at 0.)
+    const beyond = (from: number) => b.held().reduce((n, [a, z]) => n + Math.max(0, z - Math.max(a, from)), 0);
+    b.focusAt(10 * MB);
+    await until(() => beyond(4 * MB) >= 6 * MB);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(beyond(4 * MB)).toBe(6 * MB);
+    // Somewhere else: reads around there too, and keeps the first stretch.
+    b.focusAt(40 * MB);
+    await until(() => beyond(30 * MB) >= 6 * MB);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(beyond(30 * MB)).toBe(6 * MB);
+    expect(beyond(4 * MB)).toBe(12 * MB);
+    // A wider reach fills further.
+    b.setReach(16 * MB);
+    await until(() => beyond(30 * MB) >= 16 * MB);
+    expect(heldBytes(b)).toBeLessThanOrEqual(32 * MB);
+    b.close();
+  });
 });

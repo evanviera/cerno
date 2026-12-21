@@ -29,19 +29,28 @@ export async function rangeSource(url: string): Promise<ByteSource | null> {
   if (head.status === 200) return memorySource(await head.arrayBuffer());
   const size = totalOf(head);
   if (!Number.isFinite(size)) return memorySource(await (await fetch(url)).arrayBuffer());
+  const piece = async (from: number, to: number) => {
+    const res = await fetch(url, { headers: { Range: `bytes=${from}-${to - 1}` } });
+    if (res.status !== 206) throw new Error(`Couldn't read the review copy (${res.status}).`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (!bytes.byteLength) throw new Error("The review copy ended early.");
+    return bytes;
+  };
   return {
     size,
     async read(offset, length) {
       const end = Math.min(size, offset + length);
-      const out = new Uint8Array(Math.max(0, end - offset));
-      let at = offset;
+      if (end <= offset) return new Uint8Array(0);
+      // Usually one answer covers it all: keep it as it came, without a copy.
+      const first = await piece(offset, end);
+      if (first.byteLength >= end - offset) return first.byteLength === end - offset ? first : first.subarray(0, end - offset);
+      const out = new Uint8Array(end - offset);
+      out.set(first, 0);
+      let at = offset + first.byteLength;
       while (at < end) {
-        const res = await fetch(url, { headers: { Range: `bytes=${at}-${end - 1}` } });
-        if (res.status !== 206) throw new Error(`Couldn't read the review copy (${res.status}).`);
-        const piece = new Uint8Array(await res.arrayBuffer());
-        if (!piece.byteLength) throw new Error("The review copy ended early.");
-        out.set(piece.subarray(0, end - at), at - offset);
-        at += piece.byteLength;
+        const more = await piece(at, end);
+        out.set(more.subarray(0, end - at), at - offset);
+        at += more.byteLength;
       }
       return out;
     }
@@ -53,13 +62,16 @@ export async function rangeSource(url: string): Promise<ByteSource | null> {
  * file around where the viewer is (the buffer the timeline shows), so
  * scrubbing and stepping never wait on the disk or on a cloud drive. Holds
  * at most `budget` bytes, in chunks; the chunks farthest from the focus go
- * first.
+ * first. Reads ahead of time only within `reach` of the focus (the whole
+ * budget unless told otherwise); what it read stays until evicted.
  */
 export interface Buffered extends ByteSource {
   /** Byte ranges held now, sorted and merged. */
   held(): [number, number][];
   /** Where the viewer is (a byte offset); filling continues around it. */
   focusAt(offset: number): void;
+  /** How far around the focus to read ahead of time (bytes); what was read stays held up to the budget. */
+  setReach(bytes: number): void;
   /** Called, at most a few times a second, when more is held. */
   onChange: (() => void) | null;
   close(): void;
@@ -69,13 +81,15 @@ const CHUNK = 1 << 20;
 /** Reads the buffer keeps going at once: a cloud drive answers each one slowly, so one at a time leaves it idle. */
 const READERS = 2;
 
-export function buffered(src: ByteSource, budget: number): Buffered {
+export function buffered(src: ByteSource, budget: number, reach = budget): Buffered {
   if (src.inMemory) {
-    return { size: src.size, inMemory: true, read: (o, l) => src.read(o, l), held: () => [[0, src.size]], focusAt() {}, onChange: null, close() {} };
+    return { size: src.size, inMemory: true, read: (o, l) => src.read(o, l), held: () => [[0, src.size]], focusAt() {}, setReach() {}, onChange: null, close() {} };
   }
   const size = src.size;
   const count = Math.ceil(size / CHUNK);
   const limit = Math.max(4, Math.floor(budget / CHUNK));
+  const chunksFor = (bytes: number) => Math.max(4, Math.min(limit, Math.floor(bytes / CHUNK)));
+  let reachChunks = chunksFor(reach);
   const chunks = new Map<number, Uint8Array>();
   const loading = new Map<number, Promise<Uint8Array>>();
   let focus = 0;
@@ -130,10 +144,10 @@ export function buffered(src: ByteSource, budget: number): Buffered {
     return p;
   };
 
-  // The chunks to hold for the current focus, nearest first: twice as many ahead as behind.
-  const wanted = function* (): Generator<number> {
-    const ahead = Math.min(count, Math.ceil((limit * 2) / 3));
-    const behind = Math.min(count, limit - ahead);
+  // The chunks to hold for the current focus (`n` of them), nearest first: twice as many ahead as behind.
+  const wanted = function* (n = limit): Generator<number> {
+    const ahead = Math.min(count, Math.ceil((n * 2) / 3));
+    const behind = Math.min(count, n - ahead);
     for (let k = 0; k < Math.max(ahead, behind * 2); k += 1) {
       if (k < ahead && focus + k < count) yield focus + k;
       if (k % 2 === 1 && (k + 1) / 2 <= behind && focus - (k + 1) / 2 >= 0) yield focus - (k + 1) / 2;
@@ -143,7 +157,7 @@ export function buffered(src: ByteSource, budget: number): Buffered {
   const fill = async () => {
     while (!closed) {
       let next = -1;
-      for (const i of wanted()) {
+      for (const i of wanted(reachChunks)) {
         if (!chunks.has(i) && !loading.has(i)) {
           next = i;
           break;
@@ -197,6 +211,12 @@ export function buffered(src: ByteSource, budget: number): Buffered {
       const i = Math.max(0, Math.min(count - 1, Math.floor(offset / CHUNK)));
       if (i === focus) return;
       focus = i;
+      wake();
+    },
+    setReach(bytes) {
+      const n = chunksFor(bytes);
+      if (n === reachChunks) return;
+      reachChunks = n;
       wake();
     },
     onChange: null,

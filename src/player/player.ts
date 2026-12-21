@@ -44,6 +44,13 @@ type Listener = (s: PlayerState) => void;
  */
 const REVIEW_BUFFER = 512 << 20;
 const SCRUB_BUFFER = 1024 << 20;
+/**
+ * With a scrub copy to drag on, the review copy reads ahead only this far
+ * around the playhead (about 100 s at 1080p); what it read stays held up to
+ * REVIEW_BUFFER. Filling all 512 MB again after every click would read
+ * gigabytes from a cloud drive for frames nobody looks at.
+ */
+const REVIEW_REACH = 128 << 20;
 /** While dragging, the frame number reaches the screen at most this often (the picture itself paints at once). */
 const DRAG_STATE_MS = 33;
 /** How long the pointer rests on a frame, mid-drag, before the full frame is decoded. */
@@ -106,7 +113,10 @@ export class Player {
       if (!(await FrameSource.supported(track))) throw new Error(`This computer can't decode ${track.codec}`);
       const full = new FrameSource(track, { maxFrames: opts.maxFrames });
       const small = src.scrub ? await openScrub(src.scrub, track.count, SCRUB_BUFFER / share) : null;
-      if (small) buffers.push(small.bytes);
+      if (small) {
+        buffers.push(small.bytes);
+        review.setReach(REVIEW_REACH / share);
+      }
       const fps = src.fps[1] ? src.fps[0] / src.fps[1] : track.fps;
       const player = new Player(full, small?.frames ?? null, fps, buffers);
       player.lean = share;
@@ -136,6 +146,7 @@ export class Player {
     }
     this.scrub = small.frames;
     this.buffers[1] = small.bytes;
+    this.buffers[0]?.setReach(REVIEW_REACH / this.lean);
     this.watch(small.bytes);
     this.focusAt(this.target);
     this.bufferListeners.forEach((l) => l());
