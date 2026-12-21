@@ -3,10 +3,12 @@
 // versions). The app opens its last folder as usual; this goes through every
 // shot and version, measures each cold (just opened) and warm (8 s later),
 // and writes cerno-bench-<label>-<time>.json into the Forme pairing folder's
-// files/. Never in a release build: main.tsx loads it only when the label is set.
+// files/. A label starting with "versions" checks how files are grouped instead
+// (versions.ts). Never in a release build: main.tsx loads it only when the label is set.
 
 import { getBackend } from "../ipc.js";
 import { scrubBench } from "./bench.js";
+import { runVersions } from "./versions.js";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -25,6 +27,11 @@ export async function run(label: string) {
   const want = String(import.meta.env.VITE_CERNO_SELFTEST_LABELS ?? "").split(",").filter(Boolean);
   const out: Record<string, unknown> & { items: unknown[] } = { label, app: __APP_VERSION__, agent: navigator.userAgent, started: new Date().toISOString(), items: [] };
   try {
+    if (label.startsWith("versions")) {
+      await runVersions(out);
+      out.done = true;
+      return;
+    }
     await until(() => all("[data-testid=shot-list] .shot").length > 0);
     await sleep(3000);
     const shots = all("[data-testid=shot-list] .shot").length;
@@ -51,9 +58,10 @@ export async function run(label: string) {
     out.done = true;
   } catch (e) {
     out.error = String(e);
+  } finally {
+    out.finished = new Date().toISOString();
+    const backend = await getBackend();
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    await backend.writeInto("forme:files", `cerno-bench-${label}-${stamp}.json`, new TextEncoder().encode(JSON.stringify(out, null, 2)));
   }
-  out.finished = new Date().toISOString();
-  const backend = await getBackend();
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  await backend.writeInto("forme:files", `cerno-bench-${label}-${stamp}.json`, new TextEncoder().encode(JSON.stringify(out, null, 2)));
 }

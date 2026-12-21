@@ -58,10 +58,11 @@ const CAMERA = words("gmt img vid mvi dsc dscf pxl gopr dji zoom screenshot scre
 const UNIT = words("reel r part pt act ep episode seq sequence sq sc scn scene sh shot s take tk cam camera angle day chapter ch section side spot trailer teaser option opt alt");
 const LANG = words("en eng zh cn zhcn jp ja jpn kr ko kor fr es de it pt br ru th vi id");
 
+// What comes before the date is captured, not looked behind at: Safari before 16.4 can't read a lookbehind at all.
 const DATE = [
-  /(?<![0-9A-Za-z])((?:19|20)\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?![0-9A-Za-z])/,
-  /(?<![0-9A-Za-z])(\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?![0-9A-Za-z])/,
-  /(?<=^(?:GMT|gmt))((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?![0-9A-Za-z])/
+  /(^|[^0-9A-Za-z])((?:19|20)\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?![0-9A-Za-z])/,
+  /(^|[^0-9A-Za-z])(\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?![0-9A-Za-z])/,
+  /^(GMT|gmt)((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?![0-9A-Za-z])/
 ];
 
 /** The first date in a name, as yyyymmdd, and the name without any. */
@@ -73,12 +74,12 @@ export function takeDate(s: string): { date: string; rest: string; timed: boolea
     for (;;) {
       const m = re.exec(rest);
       if (!m) break;
-      const y = m[1].length === 2 ? `20${m[1]}` : m[1];
+      const y = m[2].length === 2 ? `20${m[2]}` : m[2];
       const after = rest.slice(m.index + m[0].length);
       const time = /^[\sT_-]*(?:at\s*)?(\d{6}|\d{1,2}[.:]\d{2}[.:]\d{2})(?!\d)/i.exec(after);
       if (time) timed = true;
-      date ||= `${y}${m[2]}${m[3]}`;
-      rest = `${rest.slice(0, m.index)} ${time ? after.slice(time[0].length) : after}`;
+      date ||= `${y}${m[3]}${m[4]}`;
+      rest = `${rest.slice(0, m.index)}${m[1]} ${time ? after.slice(time[0].length) : after}`;
     }
   return { date, rest, timed };
 }
