@@ -244,6 +244,16 @@ fn sips(src: &Path, out: &Path) -> Result<(), String> {
 /// copy (GOP 12), and a feature-length cut doesn't need another gigabyte.
 const SCRUB_MAX_SECONDS: f64 = 20.0 * 60.0;
 
+/// The frames the strip shows: the middle of each twentieth of the item, the
+/// tiles the timeline's hover preview picks. Never the last frame: seeking to
+/// it can land just past it (time-base rounding), and an input that gives
+/// no frame leaves ffmpeg with nothing to write after decoding every other
+/// input to the end.
+pub fn strip_frames(frames: u64) -> Vec<u64> {
+    let last = frames.saturating_sub(1);
+    (0..20u64).map(|i| (frames * (2 * i + 1) / 40).min(last)).collect()
+}
+
 /// The review copy's size after `fit(1920)`.
 fn review_size(w: u32, h: u32) -> (u32, u32) {
     if w == 0 || h == 0 {
@@ -331,16 +341,22 @@ fn make_movie(t: &Tools, w: &Work, sources: &[PathBuf], dir: &Path, id: &str, se
     // hundreds of thousands of frames; reading them all would take minutes).
     let mut strip: Vec<String> = Vec::new();
     let mut graph = String::new();
-    for i in 0..20u64 {
-        let at = seconds(((frames.saturating_sub(1)) * i / 19) as f64);
+    for (i, frame) in strip_frames(frames).into_iter().enumerate() {
+        let at = seconds(frame as f64);
         strip.extend(["-ss".into(), format!("{at:.3}"), "-i".into(), s(&part(dir, "review.mp4"))]);
         graph.push_str(&format!("[{i}:v]scale=160:-2,setsar=1[t{i}];"));
     }
     graph.push_str(&(0..20).map(|i| format!("[t{i}]")).collect::<String>());
     graph.push_str("hstack=inputs=20,format=yuvj420p[out]");
     strip.extend(["-filter_complex".into(), graph, "-map".into(), "[out]".into(), "-frames:v".into(), "1".into(), "-q:v".into(), "4".into(), "-c:v".into(), "mjpeg".into(), "-f".into(), "image2".into(), "-update".into(), "1".into(), s(&part(dir, "strip.jpg"))]);
-    ffmpeg::run(t, &strip, |_| {})?;
-    let mut names = vec!["review.mp4", "poster.jpg", "strip.jpg"];
+    // The strip is only the timeline's hover preview: without it the copy
+    // still plays, so a strip that fails doesn't fail the item.
+    let _ = fs::remove_file(part(dir, "strip.jpg"));
+    let strip_ok = ffmpeg::run(t, &strip, |_| {}).is_ok() && part(dir, "strip.jpg").is_file();
+    let mut names = vec!["review.mp4", "poster.jpg"];
+    if strip_ok {
+        names.push("strip.jpg");
+    }
     if with_scrub {
         names.push("scrub.mp4");
     }

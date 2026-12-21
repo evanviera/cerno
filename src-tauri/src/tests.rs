@@ -311,6 +311,18 @@ fn makes_review_copies() {
     assert!(long.join("strip.jpg").is_file() && long.join("review.mp4").is_file());
 }
 
+#[test]
+fn strip_frames_stay_inside() {
+    // 140492 frames is the 97-minute cut whose strip seek to the last frame came back empty.
+    for n in [1u64, 2, 19, 20, 48, 1260, 140492] {
+        let f = proxy::strip_frames(n);
+        assert_eq!(f.len(), 20);
+        assert!(f.iter().all(|&x| x < n), "{n}: {f:?}");
+        assert!(f.windows(2).all(|w| w[0] <= w[1]));
+    }
+    assert!(*proxy::strip_frames(140492).last().unwrap() < 140492 - 24);
+}
+
 /// Real files on a real machine, by hand: `CERNO_REAL_DIR=<folder> cargo test
 /// --release real_folder -- --ignored --nocapture`. Makes review copies for
 /// every local movie in the folder (into its cerno-data/) with whatever ffmpeg

@@ -21,6 +21,8 @@ const ready = (name) => existsSync(target(name)) && statSync(target(name)).size 
 
 if (ready("ffmpeg") && ready("ffprobe")) {
   console.log(`ffmpeg for ${triple} is already in src-tauri/binaries.`);
+  // Still check it: a copy left by an older build may not do what this one needs.
+  checkShipped(target("ffmpeg"));
   process.exit(0);
 }
 /** BtbN's LGPL build of an FFmpeg release branch (8.1 if it's still there,
