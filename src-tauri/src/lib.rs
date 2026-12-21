@@ -336,11 +336,17 @@ fn media_builder(status: u16, mime: &str) -> tauri::http::response::Builder {
 }
 
 /// The most one answer carries. Review copies of long cuts run to gigabytes, so
-/// the player reads them a piece at a time and media elements get them in pieces.
+/// the player reads them a piece at a time. A long item's sound (audio.m4a,
+/// about 1.4 MB a minute) goes to a media element whole, as it asks.
 const MAX_PIECE: u64 = 64 * 1024 * 1024;
+const MAX_SOUND_PIECE: u64 = 512 * 1024 * 1024;
 
 /// `bytes=a-b`, `bytes=a-` or `bytes=-n` against a file of `len` bytes: the inclusive range to send.
 pub fn parse_range(header: &str, len: u64) -> Option<(u64, u64)> {
+    parse_range_max(header, len, MAX_PIECE)
+}
+
+fn parse_range_max(header: &str, len: u64, max: u64) -> Option<(u64, u64)> {
     let spec = header.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
     let (a, b) = spec.split_once('-')?;
     let (start, end) = match (a.trim(), b.trim()) {
@@ -351,7 +357,7 @@ pub fn parse_range(header: &str, len: u64) -> Option<(u64, u64)> {
         (a, "") => (a.parse().ok()?, len.checked_sub(1)?),
         (a, b) => (a.parse().ok()?, b.parse::<u64>().ok()?.min(len.checked_sub(1)?)),
     };
-    (start <= end && end < len).then_some((start, end.min(start + MAX_PIECE - 1)))
+    (start <= end && end < len).then_some((start, end.min(start + max - 1)))
 }
 
 fn serve_media(state: &AppState, path: &str, range: Option<&str>) -> tauri::http::Response<Vec<u8>> {
@@ -379,7 +385,8 @@ fn serve_media(state: &AppState, path: &str, range: Option<&str>) -> tauri::http
             Err(_) => media_response(404, "text/plain", vec![]),
         };
     };
-    let Some((start, end)) = parse_range(range, len) else {
+    let max = if file.ends_with(".m4a") { MAX_SOUND_PIECE } else { MAX_PIECE };
+    let Some((start, end)) = parse_range_max(range, len, max) else {
         return media_builder(416, mime).header("Content-Range", format!("bytes */{len}")).body(vec![]).unwrap();
     };
     let mut body = vec![0u8; (end - start + 1) as usize];

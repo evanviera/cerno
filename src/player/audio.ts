@@ -105,9 +105,12 @@ class StreamAudio implements AudioOut {
       this.stop();
       return;
     }
+    // Already playing (a live session nudging the speed): change the rate
+    // without a jump; the picture follows the sound anyway.
+    const playing = this.on && !this.el.paused;
     this.on = true;
     this.el.playbackRate = rate;
-    if (Math.abs(this.el.currentTime - seconds) > 0.02) this.el.currentTime = Math.max(0, seconds);
+    if (Math.abs(this.el.currentTime - seconds) > (playing ? 0.25 : 0.02)) this.el.currentTime = Math.max(0, seconds);
     void this.el.play().catch(() => (this.on = false));
   }
 
