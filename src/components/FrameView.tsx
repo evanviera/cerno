@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { LoadedMedia } from "../player/useMedia";
+import { FIT, isFit, type Zoom } from "../lib/zoom.js";
 
 // Draws a version's current picture, fitted to the space it has, on a
 // neutral background. Overlays (drawings, the laser pointer) get the frame's
@@ -29,11 +30,13 @@ interface Props {
   opacity?: number;
   blend?: "difference";
   pad?: number;
+  /** Zoomed in: the picture and everything over it scale together. */
+  zoom?: Zoom;
   children?: (rect: Rect) => ReactNode;
   onRect?: (rect: Rect) => void;
 }
 
-export function FrameView({ media, className, clip, opacity, blend, pad = 0, children, onRect }: Props) {
+export function FrameView({ media, className, clip, opacity, blend, pad = 0, zoom = FIT, children, onRect }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -48,6 +51,12 @@ export function FrameView({ media, className, clip, opacity, blend, pad = 0, chi
   }, []);
 
   const rect = fit(size.w, size.h, media.width, media.height, pad);
+  const dpr = window.devicePixelRatio || 1;
+  // Pixels the canvas holds: the fitted size, more when zoomed in (in steps,
+  // so a pinch doesn't reallocate it every frame), never past the picture's own.
+  const fitted = rect.w * dpr;
+  const pxW = Math.max(1, Math.round(Math.min(Math.max(media.width, fitted), fitted * 2 ** Math.ceil(Math.log2(Math.max(1, zoom.s))))));
+  const pxH = Math.max(1, Math.round((pxW * rect.h) / Math.max(1, rect.w)));
 
   useEffect(() => {
     onRect?.(rect);
@@ -58,9 +67,8 @@ export function FrameView({ media, className, clip, opacity, blend, pad = 0, chi
   useEffect(() => {
     const c = canvas.current;
     if (!c) return;
-    const dpr = window.devicePixelRatio || 1;
-    c.width = Math.max(1, Math.round(rect.w * dpr));
-    c.height = Math.max(1, Math.round(rect.h * dpr));
+    c.width = pxW;
+    c.height = pxH;
     const ctx = c.getContext("2d");
     if (!ctx) return;
     ctx.imageSmoothingQuality = "high";
@@ -84,20 +92,26 @@ export function FrameView({ media, className, clip, opacity, blend, pad = 0, chi
     return () => {
       if (p.onPicture === paint) p.onPicture = null;
     };
-  }, [media.player, media.still, rect.w, rect.h]);
+  }, [media.player, media.still, pxW, pxH]);
 
   return (
     <div ref={box} className={`frame-view ${className ?? ""}`}>
-      <canvas
-        ref={canvas}
-        className="frame-canvas"
-        data-testid="frame-canvas"
-        data-ready={!media.loading && !media.error && (media.player || media.still) ? "yes" : "no"}
-        style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h, clipPath: clip, opacity, mixBlendMode: blend }}
-      />
+      {/* The blend sits on the wrapper: a zoom's transform would otherwise keep the difference from reaching the picture under it. */}
+      <div
+        className="frame-zoom"
+        style={{ mixBlendMode: blend, ...(isFit(zoom) ? {} : { transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})`, transformOrigin: `${rect.x + rect.w / 2}px ${rect.y + rect.h / 2}px` }) }}
+      >
+        <canvas
+          ref={canvas}
+          className={`frame-canvas ${zoom.s >= 4 ? "is-pixels" : ""}`}
+          data-testid="frame-canvas"
+          data-ready={!media.loading && !media.error && (media.player || media.still) ? "yes" : "no"}
+          style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h, clipPath: clip, opacity }}
+        />
+        {children && rect.w > 1 && children(rect)}
+      </div>
       {media.loading && <div className="frame-wait">Loading…</div>}
       {media.error && <div className="frame-wait">{media.error}</div>}
-      {children && rect.w > 1 && children(rect)}
     </div>
   );
 }

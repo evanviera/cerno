@@ -252,6 +252,50 @@ pub fn count_frames(t: &Tools, file: &Path) -> Result<u64, String> {
     String::from_utf8_lossy(&out.stdout).trim().trim_end_matches(',').parse().map_err(|_| "Couldn't count the frames".into())
 }
 
+/// Samples a second read for the waveform: plenty for a timeline a few thousand pixels wide.
+const WAVE_RATE: u32 = 4000;
+
+/// How many peaks a waveform keeps: about 50 a second, between 512 and 8192.
+pub fn wave_buckets(seconds: f64) -> usize {
+    ((seconds * 50.0) as usize).clamp(512, 8192)
+}
+
+/// The loudest sample in each bucket, mapped to 0–255 (square root, so
+/// quiet dialogue still shows). Buckets split the samples evenly.
+pub fn peaks_of(samples: &[i16], buckets: usize) -> Vec<u8> {
+    let mut out = vec![0u8; buckets];
+    if samples.is_empty() || buckets == 0 {
+        return out;
+    }
+    for (i, v) in samples.iter().enumerate() {
+        let b = i * buckets / samples.len();
+        let level = ((v.unsigned_abs() as f64 / 32768.0).sqrt() * 255.0).round().min(255.0) as u8;
+        if level > out[b] {
+            out[b] = level;
+        }
+    }
+    out
+}
+
+/// The sound's waveform: `buckets` peaks across the whole file (wave.bin).
+pub fn wave(t: &Tools, file: &Path, buckets: usize) -> Result<Vec<u8>, String> {
+    let rate = WAVE_RATE.to_string();
+    let out = command(&t.ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-i"])
+        .arg(file)
+        .args(["-map", "0:a:0", "-vn", "-ac", "1", "-ar", &rate, "-f", "s16le", "-"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(first_line(&out.stderr, "ffmpeg couldn't read the sound."));
+    }
+    let samples: Vec<i16> = out.stdout.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+    if samples.is_empty() {
+        return Err("No sound to draw.".into());
+    }
+    Ok(peaks_of(&samples, buckets))
+}
+
 fn first_line(stderr: &[u8], fallback: &str) -> String {
     let text = String::from_utf8_lossy(stderr);
     text.lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().chars().take(300).collect()).unwrap_or_else(|| fallback.to_string())

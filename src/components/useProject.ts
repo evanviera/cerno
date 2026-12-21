@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Backend, ProxyJob } from "../ipc";
-import type { FileEntry, MediaItem, MediaMeta, ProxyProgress, Shot } from "../types";
+import type { FileEntry, LeftOut, MediaCheck, MediaItem, MediaMeta, ProxyProgress, QueuedJob, Shot } from "../types";
 import type { CernoEvent, EventBody } from "../lib/events";
 import { parseLines, publicKey, signEvent } from "../lib/events.js";
 import { AGENTS_MD, folderName, newProject, parseProject, paths, type ProjectFile } from "../lib/folder.js";
 import { buildShots, groupFiles } from "../lib/shots.js";
 import { reduce, type ReviewState } from "../lib/state.js";
+import { Eta, loadChecks, saveChecks, splitReviewable } from "../lib/reviewable.js";
 
 // One open review folder: its shots and versions, proxies, and everyone's
 // notes. Re-reads when the folder changes (a teammate's file synced in).
@@ -13,7 +14,18 @@ import { reduce, type ReviewState } from "../lib/state.js";
 export interface Project {
   root: string;
   file: ProjectFile | null;
+  /** Only what can be reviewed. */
   shots: Shot[];
+  /** Files in the folder that can't be reviewed (no picture, unreadable, failed), and why. */
+  leftOut: LeftOut[];
+  /** Movies being checked before they're listed. */
+  checking: number;
+  /** Jobs in line for review copies here, first first (the one being made isn't in it). */
+  queue: QueuedJob[];
+  /** Make this item's review copy next. */
+  prioritize(id: string): void;
+  /** Check a left-out file again (it may have finished copying in). */
+  recheck(item: MediaItem): Promise<void>;
   metas: Record<string, MediaMeta>;
   progress: Record<string, ProxyProgress>;
   events: CernoEvent[];
@@ -49,6 +61,12 @@ export function useProject(backend: Backend, root: string, secret: string, name:
   const [metas, setMetas] = useState<Record<string, MediaMeta>>({});
   const [progress, setProgress] = useState<Record<string, ProxyProgress>>({});
   const [downloads, setDownloads] = useState<Record<string, number>>({});
+  const [checks, setChecks] = useState<Record<string, MediaCheck>>(loadChecks);
+  const checksRef = useRef(checks);
+  checksRef.current = checks;
+  const [checkOff, setCheckOff] = useState(false);
+  const [queue, setQueue] = useState<QueuedJob[]>([]);
+  const eta = useRef(new Eta());
   const settleTimer = useRef(0);
   const [events, setEvents] = useState<CernoEvent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -100,19 +118,45 @@ export function useProject(backend: Backend, root: string, secret: string, name:
       drafts.forEach((d, i) => got[i] && (map[d.paths[0]] = got[i]));
       setIds(map);
       const have = await loadMetas(Object.values(map));
-      // Make proxies for local media that has none. The native side skips
-      // anything another computer has claimed or is already making.
-      const jobs: ProxyJob[] = [];
-      let settling = false;
+      const settled = (d: (typeof drafts)[number]) => Date.now() - d.mtime >= SETTLE_MS;
+      const settling = drafts.some((d, i) => got[i] && !have[got[i]] && d.local && !settled(d));
+      // Before a movie is listed, check it has a picture (a header read).
+      const unchecked = drafts.map((d, i) => ({ d, id: got[i] })).filter(({ d, id }) => id && d.kind === "video" && d.local && !have[id] && !checksRef.current[id] && settled(d));
+      let known = checksRef.current;
+      if (unchecked.length) {
+        try {
+          const found = await backend.checkMedia(root, unchecked.map(({ d, id }) => ({ id, path: d.paths[0] })));
+          known = { ...checksRef.current };
+          for (const c of found) known[c.id] = c;
+          checksRef.current = known;
+          setChecks(known);
+          saveChecks(known);
+        } catch (e) {
+          // No checker (ffmpeg missing): list everything; making copies will say what's wrong.
+          console.warn("check_media", e);
+          setCheckOff(true);
+        }
+      }
+      // Make proxies for local media that has none, smallest first so most of
+      // the folder is ready soonest. The native side skips anything another
+      // computer has claimed or is already making.
+      const jobs: (ProxyJob & { size: number })[] = [];
       drafts.forEach((d, i) => {
         const id = got[i];
-        if (!id || have[id] || !d.local || asked.current.has(id) || d.kind === "sequence") return;
-        if (Date.now() - d.mtime < SETTLE_MS) {
-          settling = true;
-          return;
-        }
+        if (!id || have[id] || !d.local || asked.current.has(id) || d.kind === "sequence" || !settled(d)) return;
+        const v = known[id]?.verdict;
+        if (d.kind === "video" && v !== "ok" && !(v === undefined && checkOffRef.current)) return;
         asked.current.add(id);
-        jobs.push({ id, kind: d.kind, paths: d.paths });
+        jobs.push({ id, kind: d.kind, paths: d.paths, size: d.size });
+      });
+      jobs.sort((a, b) => a.size - b.size);
+      // Copies made before waveforms get one, from their own sound.
+      drafts.forEach((d, i) => {
+        const id = got[i];
+        const m = id ? have[id] : undefined;
+        if (!m || !m.hasAudio || m.wave || m.kind === "image" || asked.current.has(`wave:${id}`)) return;
+        asked.current.add(`wave:${id}`);
+        jobs.push({ id, kind: "wave", paths: d.paths, size: d.size });
       });
       // Copies made without a scrub copy get one, from the review copy, by
       // a computer that has it on disk (the native side checks).
@@ -120,9 +164,9 @@ export function useProject(backend: Backend, root: string, secret: string, name:
         const id = got[i];
         if (!id || have[id]?.scrub !== false || asked.current.has(`scrub:${id}`)) return;
         asked.current.add(`scrub:${id}`);
-        jobs.push({ id, kind: "scrub", paths: d.paths });
+        jobs.push({ id, kind: "scrub", paths: d.paths, size: d.size });
       });
-      if (jobs.length) await backend.makeProxies(root, jobs, nameRef.current);
+      if (jobs.length) await backend.makeProxies(root, jobs.map(({ size: _s, ...j }) => j), nameRef.current);
       window.clearTimeout(settleTimer.current);
       if (settling) settleTimer.current = window.setTimeout(() => void rescanRef.current(), SETTLE_MS);
       await readNotes();
@@ -133,6 +177,8 @@ export function useProject(backend: Backend, root: string, secret: string, name:
       setLoading(false);
     }
   }, [backend, root, loadMetas, readNotes]);
+  const checkOffRef = useRef(checkOff);
+  checkOffRef.current = checkOff;
 
   // Open: project.json (made by the first computer), AGENTS.md, first scan.
   useEffect(() => {
@@ -176,14 +222,25 @@ export function useProject(backend: Backend, root: string, secret: string, name:
       }, 300);
     });
     const stopProxy = backend.on("proxy", (payload) => {
-      const p = payload as ProxyProgress;
+      const p = { ...(payload as ProxyProgress) };
+      if (p.state === "making") p.eta = eta.current.update(p.id, p.pct ?? 0, Date.now());
+      else eta.current.forget(p.id);
       setProgress((prev) => ({ ...prev, [p.id]: p }));
       if (p.state === "ready") void loadMetas(Object.values(idsRef.current));
+      if (p.state === "not-media") {
+        const known = { ...checksRef.current, [p.id]: { id: p.id, verdict: "no-picture" as const } };
+        checksRef.current = known;
+        setChecks(known);
+        saveChecks(known);
+      }
     });
+    const stopQueue = backend.on("queue", (payload) => setQueue(Array.isArray(payload) ? (payload as QueuedJob[]) : []));
+    void backend.proxyQueue().then(setQueue, () => {});
     return () => {
       window.clearTimeout(timer);
       stopChange();
       stopProxy();
+      stopQueue();
     };
   }, [backend, readNotes, rescan, loadMetas]);
 
@@ -230,13 +287,26 @@ export function useProject(backend: Backend, root: string, secret: string, name:
     [backend, root]
   );
 
-  // Files that turned out to have no picture (sound-only movies) aren't shown.
-  const shots = useMemo(() => {
-    const all = buildShots(files, ids);
-    const hidden = (v: { id: string }) => !!v.id && progress[v.id]?.state === "not-media";
-    if (!all.some((s) => s.versions.some(hidden))) return all;
-    return all.map((s) => ({ ...s, versions: s.versions.filter((v) => !hidden(v)) })).filter((s) => s.versions.length > 0);
-  }, [files, ids, progress]);
+  const prioritize = useCallback((id: string) => void backend.prioritize(root, id).catch(() => {}), [backend, root]);
+
+  const recheck = useCallback(
+    async (item: MediaItem) => {
+      if (!item.id) return;
+      const { [item.id]: _old, ...rest } = checksRef.current;
+      checksRef.current = rest;
+      setChecks(rest);
+      saveChecks(rest);
+      asked.current.delete(item.id);
+      setProgress(({ [item.id]: _p, ...others }) => others);
+      await rescanRef.current();
+    },
+    []
+  );
+
+  // Only what can be reviewed is listed (lib/reviewable).
+  const all = useMemo(() => buildShots(files, ids), [files, ids]);
+  const split = useMemo(() => splitReviewable(all, metas, checks, progress, !checkOff), [all, metas, checks, progress, checkOff]);
+  const { shots, leftOut, checking } = split;
   const state = useMemo(() => (events.length ? reduce(events) : EMPTY), [events]);
 
   const add = useCallback(
@@ -270,5 +340,5 @@ export function useProject(backend: Backend, root: string, secret: string, name:
     [backend, root, shots]
   );
 
-  return { root, file, shots, metas, progress, events, state, me, loading, error, add, addClient, rescan, makeSequence, downloads, download, retry };
+  return { root, file, shots, leftOut, checking, queue, prioritize, recheck, metas, progress, events, state, me, loading, error, add, addClient, rescan, makeSequence, downloads, download, retry };
 }

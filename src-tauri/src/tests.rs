@@ -1,4 +1,4 @@
-use crate::{ffmpeg, ids, is_openable_link, pairing, parse_media_path, parse_range, percent_decode, proxy, scan, store, watch};
+use crate::{check, ffmpeg, ids, is_openable_link, pairing, parse_media_path, parse_range, percent_decode, proxy, scan, store, watch};
 use base64::Engine;
 use std::fs;
 use std::path::Path;
@@ -287,9 +287,23 @@ fn makes_review_copies() {
     assert_eq!(meta["audio"], "audio.m4a");
     assert_eq!(meta["source"]["path"], "sh010_v001.mov");
     assert!(meta.get("scrub").is_none());
-    for f in ["review.mp4", "scrub.mp4", "audio.m4a", "poster.jpg", "strip.jpg"] {
+    for f in ["review.mp4", "scrub.mp4", "audio.m4a", "poster.jpg", "strip.jpg", "wave.bin"] {
         assert!(media.join(f).is_file(), "{f}");
     }
+    // The waveform: one peak per bucket, and a sine has sound in every one.
+    assert_eq!(meta["wave"], true);
+    let wave = fs::read(media.join("wave.bin")).unwrap();
+    assert_eq!(wave.len(), 512);
+    assert!(wave[10..500].iter().all(|&v| v > 50), "{:?}", &wave[..20]);
+    // A copy made before waveforms gets one later, from its own sound.
+    fs::remove_file(media.join("wave.bin")).unwrap();
+    let mut old = meta.clone();
+    old.as_object_mut().unwrap().remove("wave");
+    fs::write(media.join("meta.json"), serde_json::to_string(&old).unwrap()).unwrap();
+    assert!(proxy::make(&work("0000000000000001", "wave", vec!["sh010_v001.mov".into()], None), &me, &send).unwrap());
+    let again: serde_json::Value = serde_json::from_str(&fs::read_to_string(media.join("meta.json")).unwrap()).unwrap();
+    assert_eq!(again["wave"], true);
+    assert_eq!(fs::read(media.join("wave.bin")).unwrap(), wave);
     assert!(!fs::read_dir(&media).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("claim-")));
     // Keyframes: every 12th frame in the review copy, every frame in the scrub copy.
     let keys = |file: &str| -> Vec<bool> {
@@ -354,6 +368,45 @@ fn makes_review_copies() {
     // Sound only: no picture, so it isn't a movie for Cerno.
     run(&["-f", "lavfi", "-i", "sine=d=1", "-c:a", "aac", &r.join("temp_vo.mov").to_string_lossy()]);
     assert_eq!(proxy::make(&work("0000000000000006", "video", vec!["temp_vo.mov".into()], None), &me, &send), Err(ffmpeg::NO_PICTURE.to_string()));
+
+    // The check before listing: picture yes, sound only no, junk unreadable, gone missing.
+    fs::write(r.join("broken.mov"), b"not a movie at all").unwrap();
+    let items: Vec<check::CheckItem> = [("a", "sh010_v001.mov"), ("b", "temp_vo.mov"), ("c", "broken.mov"), ("d", "gone.mov"), ("e", "hdv_v001.mp4")]
+        .iter()
+        .map(|(id, path)| check::CheckItem { id: id.to_string(), path: path.to_string() })
+        .collect();
+    let got: Vec<(String, &str)> = check::check_all(t, r, &items).into_iter().map(|v| (v.id, v.verdict)).collect();
+    assert_eq!(got, vec![("a".into(), "ok"), ("b".into(), "no-picture"), ("c".into(), "unreadable"), ("d".into(), "missing"), ("e".into(), "ok")]);
+}
+
+#[test]
+fn new_items_go_ahead_of_scrub_upgrades() {
+    assert_eq!(proxy::slot(&[], "video"), 0);
+    assert_eq!(proxy::slot(&["video", "image"], "video"), 2);
+    assert_eq!(proxy::slot(&["video", "scrub", "scrub"], "image"), 1);
+    assert_eq!(proxy::slot(&["scrub", "scrub"], "video"), 0);
+    assert_eq!(proxy::slot(&["video", "scrub"], "scrub"), 2);
+}
+
+#[test]
+fn waveform_peaks() {
+    assert_eq!(ffmpeg::wave_buckets(1.0), 512);
+    assert_eq!(ffmpeg::wave_buckets(103.0), 5150);
+    assert_eq!(ffmpeg::wave_buckets(5820.0), 8192);
+    let samples: Vec<i16> = vec![0, 0, 100, -32768, 0, 0, 8192, 0];
+    assert_eq!(ffmpeg::peaks_of(&samples, 4), vec![0, 255, 0, 128]);
+    assert_eq!(ffmpeg::peaks_of(&[], 3), vec![0, 0, 0]);
+    assert!(proxy::is_upgrade("wave") && proxy::is_upgrade("scrub") && !proxy::is_upgrade("video"));
+    assert_eq!(proxy::slot(&["video", "wave"], "image"), 1);
+}
+
+#[test]
+fn verdicts() {
+    let probe = |w, h| Ok(ffmpeg::Probe { width: w, height: h, ..Default::default() });
+    assert_eq!(check::verdict_of(probe(1920, 1080)).0, "ok");
+    assert_eq!(check::verdict_of(probe(0, 0)).0, "no-picture");
+    assert_eq!(check::verdict_of(Err(ffmpeg::NO_PICTURE.into())).0, "no-picture");
+    assert_eq!(check::verdict_of(Err("moov atom not found".into())).0, "unreadable");
 }
 
 #[test]

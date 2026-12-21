@@ -178,7 +178,7 @@ pub fn read_notes(root: &Path) -> Vec<(String, String)> {
 
 /// A proxy file's path: `cerno-data/media/<id>/<file>`, for known names only.
 pub fn media_file(root: &Path, id: &str, file: &str) -> Option<PathBuf> {
-    const FILES: [&str; 7] = ["review.mp4", "scrub.mp4", "audio.m4a", "poster.jpg", "strip.jpg", "still.jpg", "meta.json"];
+    const FILES: [&str; 8] = ["review.mp4", "scrub.mp4", "audio.m4a", "wave.bin", "poster.jpg", "strip.jpg", "still.jpg", "meta.json"];
     (is_hex(id, 16) && FILES.contains(&file)).then(|| root.join(DATA).join("media").join(id).join(file))
 }
 

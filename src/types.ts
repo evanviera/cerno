@@ -60,6 +60,8 @@ export interface MediaMeta {
   audio?: string;
   /** False when there's no scrub copy (0.1.1 made none for items over 20 minutes; one is added later). */
   scrub?: boolean;
+  /** True when wave.bin holds the sound's waveform (copies made since 0.2.0; older ones get one later). */
+  wave?: boolean;
   /** Source codec as ffprobe names it ("prores", "h264"...). */
   codec?: string;
   source: { name: string; size: number; path?: string };
@@ -77,9 +79,33 @@ export interface ProxyProgress {
   state: ProxyState;
   /** 0–1 while making. */
   pct?: number;
+  /** Seconds left while making, once there's enough to tell (worked out in the UI). */
+  eta?: number;
   /** Who is making it, when someone else claimed it. */
   by?: string;
   error?: string;
+}
+
+/** What the check before listing found (src-tauri/src/check.rs). */
+export type Verdict = "ok" | "no-picture" | "unreadable" | "offline" | "missing";
+
+export interface MediaCheck {
+  id: string;
+  verdict: Verdict;
+  reason?: string;
+}
+
+/** A job in line for review copies, first first. */
+export interface QueuedJob {
+  id: string;
+  kind: string;
+}
+
+/** A file in the folder that can't be reviewed, and why. */
+export interface LeftOut {
+  item: MediaItem;
+  why: "no-picture" | "unreadable" | "failed";
+  reason?: string;
 }
 
 /** One stroke of a drawing. Coordinates are 0–1 across the frame, so drawings fit any size. */

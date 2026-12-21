@@ -9,10 +9,12 @@ import { useMedia, type MediaLoader } from "../player/useMedia.js";
 import type { PlayerState } from "../player/player";
 import { statusOf } from "../lib/state.js";
 import { latest, findMedia } from "../lib/shots.js";
-import { markRead, readMarks } from "../lib/prefs.js";
+import { markRead, readMarks, PANEL } from "../lib/prefs.js";
+import { Resizer, STAGE_MIN } from "./Resizer.js";
 import { folderName } from "../lib/folder.js";
 import { ShotList } from "./ShotList.js";
-import { TopBar, Menu } from "./TopBar.js";
+import { StageWait } from "./StageWait.js";
+import { TopBar } from "./TopBar.js";
 import { Viewer, type CompareMode } from "./Viewer.js";
 import { Transport } from "./Transport.js";
 import { NotesPanel, type NotesPanelHandle } from "./NotesPanel.js";
@@ -21,13 +23,15 @@ import { useReviewKeys } from "./useReviewKeys.js";
 import { runPlayback } from "./playbackKeys.js";
 import { Shortcuts } from "./Shortcuts.js";
 import { ListDialog } from "./ListDialog.js";
-import { ExportMenu } from "./ExportMenu.js";
 import { useLive } from "./useLive.js";
 import { serviceUrl } from "../lib/live.js";
 import { SessionControls } from "./SessionControls.js";
 import { ShareDialog } from "./ShareDialog.js";
 import { useShares } from "./useShares.js";
-import { useSuite, SuiteActions, SuitePicker } from "./SuiteActions.js";
+import { useSuite, SuitePicker } from "./SuiteActions.js";
+import { MoreMenu } from "./MoreMenu.js";
+import { ViewControls } from "./ViewControls.js";
+import { useView } from "./useView.js";
 
 interface Props {
   backend: Backend;
@@ -42,9 +46,14 @@ interface Props {
   link: { media: string; frame: number } | null;
 }
 
-function sizeLabel(bytes: number): string {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-  return `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
+function useWindowWidth(): number {
+  const [w, setW] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const on = () => setW(window.innerWidth);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return w;
 }
 
 export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, onSettings, onOpenFolder, onConfig, link }: Props) {
@@ -62,6 +71,8 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const [toast, setToast] = useState<string | null>(null);
   const [liveKey, setLiveKey] = useState<{ key: string; title: string } | null>(null);
   const notesRef = useRef<NotesPanelHandle>(null);
+  const guidesWere = useRef<Partial<Prefs> | null>(null);
+  const winW = useWindowWidth();
   const jRate = useRef(1);
 
   const shot: Shot | null = useMemo(() => shots.find((s) => s.key === shotKey) ?? shots[0] ?? null, [shots, shotKey]);
@@ -83,7 +94,9 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
     [backend, root, item?.id, meta]
   );
   const media = useMedia(loader);
-  const otherItem = compare ? shot?.versions.find((v) => v.id === compare.other) ?? null : null;
+  const otherHit = compare ? findMedia(shots, compare.other) : null;
+  const otherItem = otherHit?.item ?? null;
+  const otherLabel = otherHit && otherHit.shot.key !== shot?.key ? `${otherHit.shot.name} ${otherHit.item.label}` : otherItem?.label ?? "";
   const otherMeta = otherItem ? metas[otherItem.id] ?? null : null;
   const otherLoader: MediaLoader | null = useMemo(
     () => (otherItem && otherMeta ? { key: `cmp:${otherItem.id}`, meta: { ...otherMeta, hasAudio: false }, bytes: (f) => backend.readMedia(root, otherItem.id, f), source: (f) => backend.mediaSource(root, otherItem.id, f), imageUrl: async (f) => backend.mediaUrl(root, otherItem.id, f), maxFrames: 36, lean: true } : null),
@@ -91,15 +104,65 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   );
   const otherMedia = useMedia(otherLoader);
 
+  const onFull = useCallback((on: boolean) => void backend.fullscreen(on).catch(() => {}), [backend]);
+  const view = useView(item?.id ?? null, onFull);
+  const { markFull } = view;
+  useEffect(() => backend.onFullscreen((on) => !on && markFull(false)), [backend, markFull]);
+
+  // The sound's waveform under the timeline.
+  const [wave, setWave] = useState<Uint8Array | null>(null);
+  useEffect(() => {
+    setWave(null);
+    if (!prefs.waveform || !item?.id || !meta?.wave) return;
+    let dead = false;
+    void backend.readMedia(root, item.id, "wave.bin").then((b) => !dead && b && setWave(new Uint8Array(b)), () => {});
+    return () => {
+      dead = true;
+    };
+  }, [backend, root, item?.id, meta?.wave, prefs.waveform]);
+
+  // Playing the list through: at the end of one item, the next one plays.
+  const autoPlay = useRef(false);
+  const playOrder = useMemo(() => {
+    const all = shots.flatMap((s) => s.versions);
+    const order = list ? list.items.map((id) => all.find((v) => v.id === id)).filter((v): v is MediaItem => !!v) : shots.map((s) => latest(s));
+    return order.filter((v) => v.id && metas[v.id]);
+  }, [shots, list, metas]);
+  const playNext = useRef<() => void>(() => {});
+  playNext.current = () => {
+    const at = playOrder.findIndex((v) => v.id === item?.id);
+    const next = at >= 0 ? playOrder[at + 1] : undefined;
+    if (!next) return;
+    const hit = findMedia(shots, next.id);
+    if (!hit) return;
+    autoPlay.current = true;
+    setShotKey(hit.shot.key);
+    setMediaId(next.id);
+    setCompare(null);
+  };
+
   useEffect(() => {
     if (!media.player) {
       setPstate(null);
       return;
     }
-    media.player.setMuted(prefs.muted);
-    return media.player.subscribe(setPstate);
+    const player = media.player;
+    player.setMuted(prefs.muted);
+    if (prefsRef.current.playAll) player.setLooping(false);
+    player.onEnd = () => prefsRef.current.playAll && playNext.current();
+    if (autoPlay.current) {
+      autoPlay.current = false;
+      player.play();
+    }
+    const stop = player.subscribe(setPstate);
+    return () => {
+      stop();
+      if (player.onEnd) player.onEnd = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [media.player]);
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
 
   useEffect(() => {
     if (link && media.player && item?.id === link.media) void media.player.seek(link.frame);
@@ -185,9 +248,32 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const shotIndex = shot ? shots.indexOf(shot) : -1;
   const p = media.player;
 
+  const togglePlayAll = () => {
+    const on = !prefs.playAll;
+    setPrefs({ playAll: on });
+    p?.setLooping(!on);
+    flash(on ? "Playing the list through" : "Looping this one");
+  };
+  const toggleGuides = () => {
+    const on = !!prefs.matte || prefs.guideThirds || prefs.guideSafe || prefs.guideCenter;
+    if (on) {
+      guidesWere.current = { matte: prefs.matte, guideThirds: prefs.guideThirds, guideSafe: prefs.guideSafe, guideCenter: prefs.guideCenter };
+      setPrefs({ matte: null, guideThirds: false, guideSafe: false, guideCenter: false });
+    } else setPrefs(guidesWere.current ?? { matte: 2.39 });
+  };
+
   useReviewKeys((c: Command) => {
     if (runPlayback(c, p, frame, jRate)) return;
+    if (meta && view.run(c)) return;
     switch (c) {
+      case "playAll":
+        togglePlayAll();
+        break;
+      case "guides":
+        toggleGuides();
+        break;
+      case "leave":
+        return false;
       case "mute":
         setPrefs({ muted: !prefs.muted });
         p?.setMuted(!prefs.muted);
@@ -229,6 +315,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
       case "compare":
         if (compare) setCompare(null);
         else if (versions.length > 1) setCompare({ mode: "wipe", other: versions[vIndex > 0 ? vIndex - 1 : 1].id, split: 0.5, opacity: 0.5, offset: 0 });
+        else flash("This shot has one version. Pick another shot to compare with from Compare.");
         break;
       case "toggleNotes":
         setPrefs({ showNotes: !prefs.showNotes });
@@ -245,6 +332,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const ready = useCallback((id: string) => !!metas[id], [metas]);
   const poster = useCallback((v: MediaItem) => (v.id && metas[v.id] ? backend.mediaUrl(root, v.id, "poster.jpg") : null), [metas, backend, root]);
   const newList = useCallback(() => setDialog("list"), []);
+  const { retry, recheck } = project;
   const progress = item?.id ? project.progress[item.id] : undefined;
   const title = project.file?.name ?? folderName(root);
 
@@ -252,50 +340,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   if (!shot || !item) {
     stage = <div className="stage-empty">{project.loading ? "Reading the folder…" : "Drop movies, stills or image sequences into this folder to review them."}</div>;
   } else if (!meta || !media.key) {
-    stage = (
-      <div className="stage-empty" data-testid="stage-wait">
-        {item.kind === "sequence" && !progress ? (
-          <div className="seq-ask">
-            <p>
-              <b>{item.name}</b> is an image sequence of {item.paths.length} frames. What frame rate should it play at?
-            </p>
-            <div className="row">
-              {([[24000, 1001], [24, 1], [25, 1], [30000, 1001], [30, 1]] as [number, number][]).map((f) => (
-                <button key={f.join("/")} className="btn" onClick={() => void project.makeSequence(item.id, f)}>
-                  {f[1] === 1 ? f[0] : (f[0] / f[1]).toFixed(3)}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : progress?.state === "making" ? (
-          <>Preparing a review copy… {Math.round((progress.pct ?? 0) * 100)}%</>
-        ) : progress?.state === "failed" ? (
-          <div className="seq-ask">
-            <p>Couldn't prepare this file. {progress.error}</p>
-            <div className="row">
-              <button className="btn" onClick={() => void project.retry(item)}>
-                Try again
-              </button>
-            </div>
-          </div>
-        ) : item.paths[0] in project.downloads ? (
-          <>Downloading from the cloud… {Math.round((project.downloads[item.paths[0]] ?? 0) * 100)}%</>
-        ) : !item.local ? (
-          <div className="seq-ask">
-            <p>This file is online only on this computer, and nobody has prepared it yet. Its review copy appears here once someone who has the file opens this folder, or you can download it and prepare it here.</p>
-            <div className="row">
-              <button className="btn is-primary" data-testid="download" onClick={() => void project.download(item)}>
-                Download and prepare ({sizeLabel(item.size)})
-              </button>
-            </div>
-          </div>
-        ) : progress?.state === "claimed" ? (
-          <>Being prepared on {progress.by ?? "another computer"}…</>
-        ) : (
-          <>Waiting for the review copy…</>
-        )}
-      </div>
-    );
+    stage = <StageWait item={item} project={project} progress={progress} />;
   } else {
     stage = (
       <Viewer
@@ -311,8 +356,15 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
         hold={prefs.hold}
         ghost={prefs.ghost}
         strip={meta.kind !== "image" ? backend.mediaUrl(root, item.id, "strip.jpg") : null}
-        compare={compare && otherItem ? { mode: compare.mode, media: otherMedia, label: otherItem.label, mainLabel: item.label, offset: compare.offset, split: compare.split, opacity: compare.opacity } : null}
+        compare={compare && otherItem ? { mode: compare.mode, media: otherMedia, label: otherLabel, mainLabel: item.label, offset: compare.offset, split: compare.split, opacity: compare.opacity } : null}
         live={live.overlay}
+        zoom={view.zoom}
+        onZoom={view.setZoom}
+        guides={prefs}
+        wave={wave}
+        jumping={view.jumping}
+        onJumping={view.setJumping}
+        fitted={view.fitted}
         onStroke={(s) => {
           setPending((list) => [...list, s]);
           live.clearLive();
@@ -333,13 +385,18 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   }
 
   return (
-    <div className="project" style={{ gridTemplateColumns: `${prefs.showList ? `${prefs.listWidth}px` : "0"} 1fr ${prefs.showNotes ? `${prefs.notesWidth}px` : "0"}` }}>
+    <div className={`project ${view.full ? "is-full" : ""}`} style={{ gridTemplateColumns: `${prefs.showList ? `${prefs.listWidth}px` : "0"} 1fr ${prefs.showNotes ? `${prefs.notesWidth}px` : "0"}` }}>
       {prefs.showList ? (
         <ShotList
           title={title}
           shots={shots}
           state={state}
           progress={project.progress}
+          queue={project.queue}
+          checking={project.checking}
+          leftOut={project.leftOut}
+          onRetry={retry}
+          onRecheck={recheck}
           ready={ready}
           poster={poster}
           unread={unread}
@@ -361,6 +418,8 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
             mark={item.id ? state.status.get(item.id) : undefined}
             compare={compare?.mode ?? null}
             compareWith={compare?.other ?? null}
+            allShots={shots}
+            ready={ready}
             onVersion={(v) => {
               setMediaId(v.id);
               setPending([]);
@@ -373,48 +432,25 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
                 <button className="btn" data-testid="share" onClick={() => setDialog("share")}>
                   Share
                 </button>
-                <Menu label="⋯" testId="more">
-                  {(close) => (
-                    <>
-                      {state.lists.length > 0 && <div className="menu-note">Add {item.label} to a list</div>}
-                      {state.lists.map((l) => (
-                        <button
-                          key={l.id}
-                          className="menu-item"
-                          onClick={() => {
-                            if (!l.items.includes(item.id)) void project.add({ kind: "list", list: { id: l.id, name: l.name, items: [...l.items, item.id] } });
-                            flash(`Added to ${l.name}`);
-                            close();
-                          }}
-                        >
-                          {l.items.includes(item.id) ? "✓ " : ""}
-                          {l.name}
-                        </button>
-                      ))}
-                      <button className="menu-item" onClick={() => (setDialog("list"), close())}>
-                        New review list…
-                      </button>
-                      <div className="menu-sep" />
-                      <ExportMenu backend={backend} project={project} list={list} close={close} flash={flash} />
-                      <SuiteActions suite={suite} item={item} shot={shot} frame={frame} notes={notes} activeNote={activeNote} player={p} still={media.still} close={close} flash={flash} />
-                      {backend.native && (
-                        <button className="menu-item" onClick={() => (void backend.openOriginal(root, item.paths[0]), close())}>
-                          Open the original
-                        </button>
-                      )}
-                      <div className="menu-sep" />
-                      <button className="menu-item" onClick={() => (onOpenFolder(), close())}>
-                        Open another folder…
-                      </button>
-                      <button className="menu-item" onClick={() => (setDialog("keys"), close())}>
-                        Keyboard shortcuts <kbd>?</kbd>
-                      </button>
-                      <button className="menu-item" onClick={() => (onSettings(), close())}>
-                        Settings…
-                      </button>
-                    </>
-                  )}
-                </Menu>
+                <MoreMenu
+                  backend={backend}
+                  root={root}
+                  project={project}
+                  item={item}
+                  shot={shot}
+                  list={list}
+                  frame={frame}
+                  notes={notes}
+                  activeNote={activeNote}
+                  player={p}
+                  still={media.still}
+                  suite={suite}
+                  flash={flash}
+                  onNewList={newList}
+                  onOpenFolder={onOpenFolder}
+                  onKeys={() => setDialog("keys")}
+                  onSettings={onSettings}
+                />
               </>
             }
           />
@@ -465,7 +501,8 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
             onUndo={() => setPending((s) => s.slice(0, -1))}
             canUndo={pending.length > 0}
             right={
-              compare && (
+              <>
+              {compare && (
                 <span className="compare-controls">
                   {compare.mode === "onion" && <input type="range" min={0} max={1} step={0.05} value={compare.opacity} onChange={(e) => setCompare({ ...compare, opacity: Number(e.target.value) })} title="Opacity" />}
                   <label title="Frame offset of the other version">
@@ -473,7 +510,9 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
                     <input type="number" value={compare.offset} onChange={(e) => setCompare({ ...compare, offset: Number(e.target.value) || 0 })} onKeyDown={(e) => e.stopPropagation()} />
                   </label>
                 </span>
-              )
+              )}
+              <ViewControls prefs={prefs} setPrefs={(x) => ("playAll" in x ? togglePlayAll() : setPrefs(x))} isStill={meta.kind === "image"} full={view.full} onFull={() => view.setFull(!view.full)} />
+              </>
             }
           />
         )}
@@ -533,6 +572,8 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           onPost={backend.native ? suite.postShare : undefined}
         />
       )}
+      {prefs.showList && <Resizer side="list" width={prefs.listWidth} def={PANEL.list.def} min={PANEL.list.min} max={Math.min(PANEL.list.max, winW - (prefs.showNotes ? prefs.notesWidth : 0) - STAGE_MIN)} onWidth={(w) => setPrefs({ listWidth: w })} />}
+      {prefs.showNotes && <Resizer side="notes" width={prefs.notesWidth} def={PANEL.notes.def} min={PANEL.notes.min} max={Math.min(PANEL.notes.max, winW - (prefs.showList ? prefs.listWidth : 0) - STAGE_MIN)} onWidth={(w) => setPrefs({ notesWidth: w })} />}
       <SuitePicker suite={suite} />
       {toast && <div className="toast">{toast}</div>}
     </div>

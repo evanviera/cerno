@@ -35,11 +35,17 @@ interface Props {
   onVersion: (item: MediaItem) => void;
   onStatus: (s: Status) => void;
   onCompare: (mode: CompareMode | null, other?: string) => void;
+  /** Every shot, to compare with any item in the folder. */
+  allShots: Shot[];
+  ready: (id: string) => boolean;
   actions: ReactNode;
 }
 
-export function TopBar({ shot, item, status, mark, compare, compareWith, onVersion, onStatus, onCompare, actions }: Props) {
+export function TopBar({ shot, item, status, mark, compare, compareWith, onVersion, onStatus, onCompare, allShots, ready, actions }: Props) {
   const others = shot.versions.filter((v) => v.id && v.id !== item.id);
+  // Other shots' items that play, newest version first.
+  const elsewhere = allShots.filter((s) => s.key !== shot.key).flatMap((s) => [...s.versions].reverse().filter((v) => v.id && ready(v.id)).map((v) => ({ shot: s, item: v })));
+  const fallback = others[others.length - 1]?.id ?? elsewhere[0]?.item.id;
   return (
     <header className="top-bar">
       <div className="top-title">
@@ -89,21 +95,21 @@ export function TopBar({ shot, item, status, mark, compare, compareWith, onVersi
         <Menu testId="compare" label={compare ? `Comparing` : "Compare"} className={compare ? "is-active" : ""}>
           {(close) => (
             <>
-              {others.length === 0 && <div className="menu-note">This shot has one version.</div>}
-              {others.length > 0 &&
+              {fallback &&
                 (["wipe", "side", "onion", "diff"] as CompareMode[]).map((m) => (
                   <button
                     key={m}
                     className={`menu-item ${compare === m ? "is-on" : ""}`}
                     onClick={() => {
-                      onCompare(m, compareWith ?? others[others.length - 1].id);
+                      onCompare(m, compareWith ?? fallback);
                       close();
                     }}
                   >
                     {{ wipe: "Wipe", side: "Side by side", onion: "Onion skin", diff: "Difference" }[m]}
                   </button>
                 ))}
-              {others.length > 0 && <div className="menu-sep" />}
+              {fallback && <div className="menu-sep" />}
+              {others.length > 0 && <div className="menu-note">Versions of {shot.name}</div>}
               {others.map((v) => (
                 <button
                   key={v.id}
@@ -116,6 +122,23 @@ export function TopBar({ shot, item, status, mark, compare, compareWith, onVersi
                   With {v.label}
                 </button>
               ))}
+              {elsewhere.length > 0 && <div className="menu-note">Another shot</div>}
+              {elsewhere.length > 0 && (
+                <div className="menu-scroll" data-testid="compare-elsewhere">
+                  {elsewhere.map(({ shot: s, item: v }) => (
+                    <button
+                      key={v.id}
+                      className={`menu-item ${compareWith === v.id ? "is-on" : ""}`}
+                      onClick={() => {
+                        onCompare(compare ?? "side", v.id);
+                        close();
+                      }}
+                    >
+                      {s.name} <span className="faint">{v.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
               {compare && (
                 <>
                   <div className="menu-sep" />
