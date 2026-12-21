@@ -271,6 +271,23 @@
   pointer-events: none;
 }
 
+/* The handle: what the pointer drags. It follows the pointer at once. */
+.playhead::before {
+  position: absolute;
+  top: -2px;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  background: var(--ui-accent);
+  border-radius: var(--ui-radius-pill);
+  transform: translateX(-50%);
+  content: "";
+}
+
+.timeline-bar.is-dragging .playhead::before {
+  transform: translateX(-50%) scale(1.25);
+}
+
 .playhead-other {
   position: absolute;
   top: 6px;

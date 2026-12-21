@@ -63,6 +63,8 @@ test("dragging the playhead keeps the picture moving, and lands on the exact fra
     // A new picture several times a second while the pointer moves, never frozen until it stops.
     expect(d.pictures, d.name).toBeGreaterThan(3);
     expect(d.longestStill, d.name).toBeLessThan(400);
+    // The playhead and frame number follow the pointer at once, whatever the picture is doing.
+    expect(d.headBehind, d.name).toBeLessThanOrEqual(1);
   }
   expect(r.steps.landed).toBe(true);
   // A click lands on the exact frame at once, not after the drag's rest timer.

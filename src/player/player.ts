@@ -37,9 +37,15 @@ export interface PlayerState {
 
 type Listener = (s: PlayerState) => void;
 
-/** Bytes of each copy kept in memory around the playhead. */
-const REVIEW_BUFFER = 192 << 20;
-const SCRUB_BUFFER = 256 << 20;
+/**
+ * Bytes of each copy kept in memory. The scrub copy is held whole up to this
+ * (a 97-minute cut's is 430 MB), so dragging anywhere never waits on the
+ * disk; the review copy around the playhead (about 7 minutes at 1080p).
+ */
+const REVIEW_BUFFER = 512 << 20;
+const SCRUB_BUFFER = 1024 << 20;
+/** While dragging, the frame number reaches the screen at most this often (the picture itself paints at once). */
+const DRAG_STATE_MS = 33;
 /** How long the pointer rests on a frame, mid-drag, before the full frame is decoded. */
 const SETTLE_MS = 90;
 
@@ -65,11 +71,15 @@ export class Player {
   private settle: ReturnType<typeof setTimeout> | null = null;
   private buffers: Buffered[] = [];
   private bufferListeners = new Set<() => void>();
+  /** True from the first drag step until an exact seek or play. */
+  private dragging = false;
+  private notifyRaf = 0;
+  private notifiedAt = 0;
   /** The frame asked for last (state.frame is the one on screen). */
   private target = 0;
   state: PlayerState = { frame: 0, playing: false, rate: 1, loop: null, looping: true, muted: false, scrubbing: false };
-  /** Called with the bitmap to draw whenever the picture changes. */
-  onPicture: ((bmp: ImageBitmap) => void) | null = null;
+  /** Called with the bitmap to draw, and its frame, whenever the picture changes. */
+  onPicture: ((bmp: ImageBitmap, frame: number) => void) | null = null;
 
   private constructor(full: FrameSource, scrub: FrameSource | null, fps: number, buffers: Buffered[]) {
     this.full = full;
@@ -156,6 +166,29 @@ export class Player {
 
   private emit(patch: Partial<PlayerState>) {
     this.state = { ...this.state, ...patch };
+    // Mid-drag, only the frame changes: tell the UI at most every DRAG_STATE_MS,
+    // so re-rendering the screen never competes with the pointer.
+    const frameOnly = Object.keys(patch).every((k) => k === "frame" || k === "scrubbing");
+    if (this.dragging && frameOnly) {
+      if (!this.notifyRaf) this.notifyRaf = requestAnimationFrame(this.notifyLater);
+      return;
+    }
+    this.notifyNow();
+  }
+
+  private notifyLater = () => {
+    this.notifyRaf = 0;
+    if (performance.now() - this.notifiedAt < DRAG_STATE_MS) {
+      this.notifyRaf = requestAnimationFrame(this.notifyLater);
+      return;
+    }
+    this.notifyNow();
+  };
+
+  private notifyNow() {
+    if (this.notifyRaf) cancelAnimationFrame(this.notifyRaf);
+    this.notifyRaf = 0;
+    this.notifiedAt = performance.now();
     for (const l of this.listeners) l(this.state);
   }
 
@@ -166,7 +199,7 @@ export class Player {
   private show(bmp: ImageBitmap | null, frame: number, scrubbing: boolean) {
     if (bmp && bmp !== this.shown) {
       this.shown = bmp;
-      this.onPicture?.(bmp);
+      this.onPicture?.(bmp, frame);
     }
     if (frame !== this.state.frame || scrubbing !== this.state.scrubbing) this.emit({ frame, scrubbing });
   }
@@ -176,14 +209,20 @@ export class Player {
     return this.full.peek(this.state.frame) ?? this.scrub?.peek(this.state.frame) ?? this.shown;
   }
 
-  /** Keep the buffers filling around frame f. */
-  private focusAt(f: number) {
-    this.full.focus = f;
-    this.buffers[0]?.focusAt(this.full.byteAt(f));
+  /**
+   * Keep the buffers filling around frame f. Mid-drag (`drag`) the review
+   * copy's buffer stays where it is when there's a scrub copy to drag on:
+   * chasing the pointer would throw away what's held and compete with the
+   * reads the drag needs. It moves when the pointer rests.
+   */
+  private focusAt(f: number, drag = false) {
     if (this.scrub) {
       this.scrub.focus = f;
       this.buffers[1]?.focusAt(this.scrub.byteAt(f));
+      if (drag) return;
     }
+    this.full.focus = f;
+    this.buffers[0]?.focusAt(this.full.byteAt(f));
   }
 
   /** Go to a frame exactly. While dragging, pass `drag`: the quickest picture shows first. */
@@ -192,6 +231,7 @@ export class Player {
     if (drag) return this.dragTo(f);
     if (this.settle) clearTimeout(this.settle);
     this.settle = null;
+    this.dragging = false;
     const token = ++this.seekToken;
     const asked = ++this.asked;
     this.target = f;
@@ -222,7 +262,8 @@ export class Player {
     const asked = ++this.asked;
     ++this.seekToken;
     this.target = f;
-    this.focusAt(f);
+    this.dragging = true;
+    this.focusAt(f, true);
     if (this.state.playing) {
       this.f0 = f;
       this.t0 = performance.now();
@@ -297,6 +338,7 @@ export class Player {
     this.t0 = performance.now();
     // Drag results still on their way are older than what plays now.
     this.onScreen = ++this.asked;
+    this.dragging = false;
     this.emit({ playing: true, rate });
     this.restartAudio();
     cancelAnimationFrame(this.raf);
@@ -423,6 +465,7 @@ export class Player {
   destroy() {
     this.dead = true;
     cancelAnimationFrame(this.raf);
+    cancelAnimationFrame(this.notifyRaf);
     if (this.settle) clearTimeout(this.settle);
     this.buffers.forEach((b) => b.close());
     this.bufferListeners.clear();

@@ -16,8 +16,10 @@ export interface DragResult {
   perSecond: number;
   /** Longest time with no new picture while the pointer moved (ms). */
   longestStill: number;
-  /** How far behind the pointer the frame on screen was, on average (frames). */
+  /** How far behind the pointer the picture was, on average (frames). */
   meanBehind: number;
+  /** How far behind the pointer the playhead (and frame number) was, on average (frames). */
+  headBehind: number;
   /** Longest gap between animation frames (ms): main-thread stalls. */
   longestRaf: number;
   /** From letting go to the last picture (the exact frame), ms. */
@@ -41,6 +43,8 @@ export async function scrubBench(opts: { quick?: boolean } = {}): Promise<BenchR
   if (!bar || !canvas || !counter) throw new Error("No timeline here");
   const total = Number((document.querySelector(".tc-sep")?.textContent ?? "").replace(/[^0-9]/g, "")) || 1;
   const shownFrame = () => Number(counter.textContent) - 1;
+  // The frame the picture shows (builds before 0.1.3 have no stamp: there the number is the picture's).
+  const pictureFrame = () => (canvas.dataset.frame !== undefined ? Number(canvas.dataset.frame) : shownFrame());
 
   // Count paints of the frame canvas (whatever context object draws them).
   const paints: number[] = [];
@@ -91,15 +95,20 @@ export async function scrubBench(opts: { quick?: boolean } = {}): Promise<BenchR
     const start = paints.length;
     const t0 = performance.now();
     pointer("pointerdown", x0);
+    let sent = x0;
     let events = 1;
     let behind = 0;
+    let headBehind = 0;
     for (;;) {
       await sleep(8);
       const t = performance.now() - t0;
       if (t >= ms) break;
       const x = x0 + ((x1 - x0) * t) / ms;
-      behind += Math.abs(frameAtX(x) - shownFrame());
+      // Measured just before the next move: what the screen shows for the last one, 8 ms on.
+      behind += Math.abs(frameAtX(sent) - pictureFrame());
+      headBehind += Math.abs(frameAtX(sent) - shownFrame());
       pointer("pointermove", x);
+      sent = x;
       events += 1;
     }
     pointer("pointermove", x1);
@@ -123,6 +132,7 @@ export async function scrubBench(opts: { quick?: boolean } = {}): Promise<BenchR
       perSecond: Math.round(during.length / secs),
       longestStill: Math.round(longestStill),
       meanBehind: Math.round(behind / Math.max(1, events - 1)),
+      headBehind: Math.round(headBehind / Math.max(1, events - 1)),
       longestRaf: Math.round(longestRaf),
       settle: Math.round(settle)
     };
@@ -144,7 +154,7 @@ export async function scrubBench(opts: { quick?: boolean } = {}): Promise<BenchR
       clicks.push(Math.round(await settled(t)));
     }
 
-    const before = shownFrame();
+    const before = pictureFrame();
     const start = paints.length;
     let t = performance.now();
     for (let i = 0; i < 48; i += 1) {
@@ -154,7 +164,7 @@ export async function scrubBench(opts: { quick?: boolean } = {}): Promise<BenchR
       await sleep(30);
     }
     const settle = Math.round(await settled(t));
-    const steps = { pictures: paints.length - start, settle, landed: shownFrame() === Math.min(total - 1, before + 48) };
+    const steps = { pictures: paints.length - start, settle, landed: pictureFrame() === Math.min(total - 1, before + 48) && shownFrame() === pictureFrame() };
     return { frames: total, drags, clicks, steps };
   } finally {
     proto.drawImage = draw;

@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import type { MediaMeta } from "../types";
 import { timecodeAt } from "../lib/timecode.js";
 
@@ -29,34 +29,61 @@ interface Props {
 export function Timeline({ meta, frame, loop, ticks, strip, buffered = [], others = [], onSeek, onTick, onScrubEnd }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
+  // Where the pointer put the playhead. The playhead and the frame number follow
+  // the pointer at once; the picture catches up as frames decode. Kept after
+  // letting go until the exact frame is on screen, so the playhead never jumps back.
+  const [dragAt, setDragAt] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   // Read by the handlers: a press and release can land before React renders the first.
   const held = useRef(false);
+  // The bar's box, measured once per press (measuring on every move forces a layout).
+  const box = useRef<DOMRect | null>(null);
   const last = Math.max(1, meta.frames - 1);
   const pct = (f: number) => `${(f / last) * 100}%`;
+  const shown = dragAt ?? frame;
+
+  useEffect(() => {
+    if (dragAt === null || held.current) return;
+    if (frame === dragAt) {
+      setDragAt(null);
+      return;
+    }
+    const t = setTimeout(() => setDragAt(null), 600);
+    return () => clearTimeout(t);
+  }, [frame, dragAt]);
 
   const frameAt = (clientX: number) => {
-    const b = bar.current!.getBoundingClientRect();
+    const b = (held.current && box.current) || bar.current!.getBoundingClientRect();
     return Math.round(Math.max(0, Math.min(1, (clientX - b.left) / b.width)) * last);
   };
 
   const down = (e: RPointerEvent) => {
     if (e.button !== 0) return;
     (e.target as Element).setPointerCapture(e.pointerId);
+    box.current = bar.current!.getBoundingClientRect();
     held.current = true;
+    const f = frameAt(e.clientX);
     setDragging(true);
-    onSeek(frameAt(e.clientX), true);
+    setHover(null);
+    setDragAt(f);
+    onSeek(f, true);
   };
   const move = (e: RPointerEvent) => {
     const f = frameAt(e.clientX);
-    setHover(f);
-    if (held.current) onSeek(f, true);
+    if (!held.current) {
+      setHover(f);
+      return;
+    }
+    setDragAt(f);
+    onSeek(f, true);
   };
   const up = (e: RPointerEvent) => {
     if (!held.current) return;
+    const f = frameAt(e.clientX);
     held.current = false;
     setDragging(false);
-    onSeek(frameAt(e.clientX), false);
+    setDragAt(f);
+    onSeek(f, false);
     onScrubEnd?.();
   };
 
@@ -66,11 +93,11 @@ export function Timeline({ meta, frame, loop, ticks, strip, buffered = [], other
     <div className="timeline">
       <div className="timeline-read">
         <span className="tc" data-testid="frame-number">
-          {frame + 1}
+          {shown + 1}
         </span>
         <span className="tc-sep">/ {meta.frames}</span>
         <span className="tc" data-testid="timecode">
-          {timecodeAt(frame, meta.fps, meta.timecode)}
+          {timecodeAt(shown, meta.fps, meta.timecode)}
         </span>
       </div>
       <div
@@ -80,6 +107,7 @@ export function Timeline({ meta, frame, loop, ticks, strip, buffered = [], other
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
+        onPointerCancel={up}
         onPointerLeave={() => setHover(null)}
       >
         <div className="timeline-track" />
@@ -100,7 +128,7 @@ export function Timeline({ meta, frame, loop, ticks, strip, buffered = [], other
         {others.map((o) => (
           <div key={o.key} className="playhead-other" style={{ left: pct(o.frame), ["--who" as string]: o.color }} />
         ))}
-        <div className="playhead" style={{ left: pct(frame) }} />
+        <div className="playhead" data-testid="playhead" style={{ left: pct(shown) }} />
         {hover !== null && (
           <div className="timeline-hover" style={{ left: pct(hover) }}>
             {tile !== null && <div className="timeline-thumb" style={{ backgroundImage: `url(${strip})`, backgroundPosition: `${(tile / 19) * 100}% 0` }} />}

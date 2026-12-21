@@ -66,6 +66,8 @@ export interface Buffered extends ByteSource {
 }
 
 const CHUNK = 1 << 20;
+/** Reads the buffer keeps going at once: a cloud drive answers each one slowly, so one at a time leaves it idle. */
+const READERS = 2;
 
 export function buffered(src: ByteSource, budget: number): Buffered {
   if (src.inMemory) {
@@ -78,7 +80,12 @@ export function buffered(src: ByteSource, budget: number): Buffered {
   const loading = new Map<number, Promise<Uint8Array>>();
   let focus = 0;
   let closed = false;
-  let wake: (() => void) | null = null;
+  let sleepers: (() => void)[] = [];
+  const wake = () => {
+    const all = sleepers;
+    sleepers = [];
+    all.forEach((r) => r());
+  };
   let notifyAt = 0;
   let notifyTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -143,7 +150,7 @@ export function buffered(src: ByteSource, budget: number): Buffered {
         }
       }
       if (next < 0) {
-        await new Promise<void>((r) => (wake = r));
+        await new Promise<void>((r) => sleepers.push(r));
         continue;
       }
       try {
@@ -190,17 +197,16 @@ export function buffered(src: ByteSource, budget: number): Buffered {
       const i = Math.max(0, Math.min(count - 1, Math.floor(offset / CHUNK)));
       if (i === focus) return;
       focus = i;
-      wake?.();
-      wake = null;
+      wake();
     },
     onChange: null,
     close() {
       closed = true;
       chunks.clear();
       if (notifyTimer) clearTimeout(notifyTimer);
-      wake?.();
+      wake();
     }
   };
-  void fill();
+  for (let k = 0; k < READERS; k += 1) void fill();
   return out;
 }
