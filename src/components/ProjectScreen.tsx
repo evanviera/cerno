@@ -154,13 +154,14 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const shares = useShares({ backend, project, config });
   const suite = useSuite({ backend, project, config, flash });
 
-  const pick = (s: Shot, v?: MediaItem) => {
+  // Stable, with ready/poster/newList below, so the shot list doesn't re-render with every frame.
+  const pick = useCallback((s: Shot, v?: MediaItem) => {
     setShotKey(s.key);
     setMediaId(v?.id ?? null);
     setPending([]);
     setActiveNote(null);
     setCompare(null);
-  };
+  }, []);
 
   const saveNote = async (text: string, range: boolean) => {
     if (!item?.id) return;
@@ -241,8 +242,9 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
     }
   });
 
-  const ready = (id: string) => !!metas[id];
-  const poster = (v: MediaItem) => (v.id && metas[v.id] ? backend.mediaUrl(root, v.id, "poster.jpg") : null);
+  const ready = useCallback((id: string) => !!metas[id], [metas]);
+  const poster = useCallback((v: MediaItem) => (v.id && metas[v.id] ? backend.mediaUrl(root, v.id, "poster.jpg") : null), [metas, backend, root]);
+  const newList = useCallback(() => setDialog("list"), []);
   const progress = item?.id ? project.progress[item.id] : undefined;
   const title = project.file?.name ?? folderName(root);
 
@@ -345,7 +347,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           list={list}
           onPick={pick}
           onPickList={setList}
-          onNewList={() => setDialog("list")}
+          onNewList={newList}
         />
       ) : (
         <div />

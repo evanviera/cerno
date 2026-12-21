@@ -64,9 +64,11 @@ export function FrameView({ media, className, clip, opacity, blend, pad = 0, chi
     const ctx = c.getContext("2d");
     if (!ctx) return;
     ctx.imageSmoothingQuality = "high";
-    const paint = (src: CanvasImageSource | null) => {
+    const paint = (src: CanvasImageSource | null, frame?: number) => {
       if (!src) return;
       ctx.drawImage(src, 0, 0, c.width, c.height);
+      // Which frame the picture is (the scrub benchmark reads it).
+      if (frame !== undefined) c.dataset.frame = String(frame);
     };
     if (media.still) {
       paint(media.still);
@@ -77,7 +79,7 @@ export function FrameView({ media, className, clip, opacity, blend, pad = 0, chi
       ctx.clearRect(0, 0, c.width, c.height);
       return;
     }
-    paint(p.picture());
+    paint(p.picture(), p.state.frame);
     p.onPicture = paint;
     return () => {
       if (p.onPicture === paint) p.onPicture = null;

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import type { MediaItem, ProxyProgress, Shot } from "../types";
 import type { ReviewList, ReviewState } from "../lib/state";
 import { statusOf } from "../lib/state.js";
@@ -37,7 +37,8 @@ function proxyNote(item: MediaItem, progress: ProxyProgress | undefined, ready: 
   return "Waiting to prepare";
 }
 
-export function ShotList({ title, shots, state, progress, ready, poster, unread, current, list, onPick, onPickList, onNewList }: Props) {
+/** Memoized: the screen re-renders with every frame while playing or dragging, the list only when its own props change. */
+export const ShotList = memo(function ShotList({ title, shots, state, progress, ready, poster, unread, current, list, onPick, onPickList, onNewList }: Props) {
   const [query, setQuery] = useState("");
   const shown = useMemo(() => {
     let out = shots;
@@ -112,4 +113,4 @@ export function ShotList({ title, shots, state, progress, ready, poster, unread,
       </div>
     </nav>
   );
-}
+});

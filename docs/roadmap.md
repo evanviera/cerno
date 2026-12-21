@@ -85,6 +85,21 @@ Evan, after 0.1.1: scrubbing is a slog; only movies and images belong in the lis
 - [x] The list skips app folders (Premiere previews and auto-saves, Avid MediaFiles, Resolve caches, FCP libraries) and sound-only files, and shows each item's file type
 - [x] A scrub benchmark through the real UI (`src/selftest/`): an e2e test, and a selftest build for real folders on a real machine
 
+## 0.1.3 Dragging that never lags
+
+Evan, after 0.1.2: dragging still feels laggy even inside the buffer, and features need a much bigger buffer.
+
+- [x] The playhead, a new handle on it, the frame number and the timecode follow the pointer at once; the picture catches up as frames decode, and the playhead stays where you let go until the exact frame is up
+- [x] Mid-drag the screen hears about new frames at most every 33 ms (the picture still paints at once), and the shot list re-renders only when its own props change, so rendering never competes with the pointer
+- [x] Mid-drag only the scrub copy's buffer follows the pointer; the full-size buffer stays put until the pointer rests, instead of throwing away what it held and competing for reads
+- [x] Buffers: the scrub copy is held whole up to 1 GiB (a 97-minute cut's is 430 MB); the full-size copy reads ahead 128 MiB around the playhead (about 100 s) and keeps what it read up to 512 MiB, so a click doesn't read half a gigabyte from a cloud drive; two reads at a time (cloud drives answer each slowly), and no extra copy of each piece read
+- [x] The frame number has a fixed width, so the timeline bar never shifts while dragging
+- [x] The benchmark measures how far the playhead and the picture each trail the pointer (`headBehind`, `meanBehind`)
+
+## Next (agreed Dec 21, after 0.1.3)
+
+From the SyncSketch comparison: guides and mattes, zoom and full screen, jump to a frame or timecode, compare any two items, play a list back to back, a sound waveform on the timeline, @mentions, a one-click PDF, annotated-frames export.
+
 ## Later
 
 - Fold Snapback in

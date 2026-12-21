@@ -57,12 +57,17 @@ test("every frame is the right frame", async ({ page }) => {
 test("dragging the playhead keeps the picture moving, and lands on the exact frame", async ({ page }) => {
   await openDemo(page);
   await pickShot(page, "frame_chart");
+  // Long cuts outgrow the readout's minimum width; take it away so the frame number's digits count here too.
+  await page.addStyleTag({ content: ".timeline-read { min-width: 0 !important; }" });
   const r = await page.evaluate(scrubBench, { quick: true });
   console.log(JSON.stringify(r));
   for (const d of r.drags) {
     // A new picture several times a second while the pointer moves, never frozen until it stops.
     expect(d.pictures, d.name).toBeGreaterThan(3);
     expect(d.longestStill, d.name).toBeLessThan(400);
+    // The playhead and frame number follow the pointer at once, whatever the picture is doing.
+    expect(d.headBehind, d.name).toBeLessThanOrEqual(1);
+    expect(d.barShift, d.name).toBe(0);
   }
   expect(r.steps.landed).toBe(true);
   // A click lands on the exact frame at once, not after the drag's rest timer.
