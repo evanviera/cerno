@@ -60,8 +60,39 @@ pub fn relative(root: &Path, path: &Path) -> Option<String> {
     Some(rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/"))
 }
 
+/// Folders editing apps fill with caches, previews, renders and auto-saves.
+/// Their movies aren't anyone's work to review.
+const APP_FOLDERS: [&str; 17] = [
+    "adobe premiere pro auto-save",
+    "adobe premiere pro video previews",
+    "adobe premiere pro audio previews",
+    "adobe premiere pro captured and generated",
+    "adobe after effects auto-save",
+    "media cache files",
+    "media cache",
+    "peak files",
+    "avid mediafiles",
+    "omfi mediafiles",
+    "avid attic",
+    "cacheclip",
+    "optimizedmedia",
+    "proxymedia",
+    "render files",
+    "transcoded media",
+    "analysis files",
+];
+
+/// App libraries that are folders on disk (Final Cut, Photos, Lightroom...).
+const PACKAGES: [&str; 7] = ["fcpbundle", "photoslibrary", "imovielibrary", "lrdata", "lrlibrary", "app", "tvlibrary"];
+
 fn skipped(name: &str) -> bool {
-    name.starts_with('.') || name == crate::store::DATA || name.starts_with("~$") || name == "Icon\r"
+    let lower = name.to_ascii_lowercase();
+    name.starts_with('.')
+        || name == crate::store::DATA
+        || name.starts_with("~$")
+        || name == "Icon\r"
+        || APP_FOLDERS.contains(&lower.as_str())
+        || lower.rsplit_once('.').is_some_and(|(_, ext)| PACKAGES.contains(&ext))
 }
 
 pub fn scan(root: &Path) -> Vec<FileEntry> {

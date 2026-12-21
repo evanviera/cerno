@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { scrubBench } from "../../src/selftest/bench";
 
 // The review app in the browser build: the demo project stands in for a
 // review folder (public/demo, scripts/make-demo-media.mjs).
@@ -51,6 +52,25 @@ test("every frame is the right frame", async ({ page }) => {
     await expect.poll(() => centerRed(page), { message: `frame ${target}` }).toBeGreaterThan(expected(target) - 6);
     expect(Math.abs((await centerRed(page)) - expected(target))).toBeLessThanOrEqual(6);
   }
+});
+
+test("dragging the playhead keeps the picture moving, and lands on the exact frame", async ({ page }) => {
+  await openDemo(page);
+  await pickShot(page, "frame_chart");
+  const r = await page.evaluate(scrubBench, { quick: true });
+  console.log(JSON.stringify(r));
+  for (const d of r.drags) {
+    // A new picture several times a second while the pointer moves, never frozen until it stops.
+    expect(d.pictures, d.name).toBeGreaterThan(3);
+    expect(d.longestStill, d.name).toBeLessThan(400);
+  }
+  expect(r.steps.landed).toBe(true);
+  // A click lands on the exact frame at once, not after the drag's rest timer.
+  expect(Math.max(...r.clicks)).toBeLessThan(80);
+  // Where the pointer let go is the frame on screen, and it's the exact frame.
+  const expected = (n: number) => Math.round(((32 + ((n * 5) % 192)) - 16) * (255 / 219));
+  const at = Number(await page.getByTestId("frame-number").textContent()) - 1;
+  await expect.poll(async () => Math.abs((await centerRed(page)) - expected(at))).toBeLessThanOrEqual(6);
 });
 
 test("a note with a drawing stays on its frame", async ({ page }) => {

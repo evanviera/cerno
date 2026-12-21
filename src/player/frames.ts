@@ -90,6 +90,36 @@ export class FrameSource {
     return dec;
   }
 
+  /** Where frame p's bytes start in the file. */
+  byteAt(p: number): number {
+    const t = this.track;
+    return t.offsets[t.presentToDecode[Math.max(0, Math.min(this.count - 1, Math.round(p)))]] ?? 0;
+  }
+
+  /** The frames whose bytes all sit inside `held` (sorted byte ranges), as [first, last] runs. */
+  framesIn(held: [number, number][]): [number, number][] {
+    const t = this.track;
+    const out: [number, number][] = [];
+    if (!held.length) return out;
+    let h = 0;
+    let run: [number, number] | null = null;
+    for (let d = 0; d < this.count; d += 1) {
+      const a = t.offsets[d];
+      const b = a + t.sizes[d];
+      while (h < held.length && held[h][1] < b) h += 1;
+      const inside = h < held.length && held[h][0] <= a && b <= held[h][1];
+      const p = t.decodeToPresent[d];
+      if (inside) {
+        if (run && p === run[1] + 1) run[1] = p;
+        else {
+          run = [p, p];
+          out.push(run);
+        }
+      } else run = null;
+    }
+    return out;
+  }
+
   /** A decoded frame if it's ready now. */
   peek(p: number): ImageBitmap | null {
     return this.cache.get(p) ?? null;

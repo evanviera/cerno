@@ -6,7 +6,7 @@ import { bytesToHex, randomBytes } from "@noble/hashes/utils.js";
 // written once by the first computer and then only read.
 
 export const DATA_DIR = "cerno-data";
-export const FORMAT_VERSION = 2;
+export const FORMAT_VERSION = 3;
 
 export const paths = {
   project: `${DATA_DIR}/project.json`,
@@ -62,7 +62,8 @@ never modified. Format version ${FORMAT_VERSION}.
   - \`meta.json\`: { format, id, kind, frames, fps: [num, den], width, height, timecode?, hasAudio, audio?, scrub?, codec,
     source: { name, size, path }, encoder, app, madeAt }
   - \`review.mp4\`: H.264, up to 1920 px wide, source frame rate, GOP 12, no B-frames, AAC audio.
-  - \`scrub.mp4\`: 640 px wide, every frame a keyframe, no audio. None for items over 20 minutes (\`scrub: false\`).
+  - \`scrub.mp4\`: 640 px wide (384 for items over 20 minutes), every frame a keyframe, no audio, the same frames as
+    review.mp4. Copies made by 0.1.1 have none for items over 20 minutes (\`scrub: false\`) until a computer adds one.
   - \`audio.m4a\`: the sound on its own (\`audio: "audio.m4a"\`), for streaming long items.
   - \`poster.jpg\`, \`strip.jpg\` (20 frames side by side), \`still.jpg\` for stills.
   - \`claim-<device>.json\`: { device, name, at } while a computer is making the proxy (stale after 3 minutes).

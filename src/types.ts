@@ -58,7 +58,7 @@ export interface MediaMeta {
   hasAudio: boolean;
   /** The sound on its own, for streaming long items (copies made since 0.1.1). */
   audio?: string;
-  /** False when there's no scrub copy (items over 20 minutes). */
+  /** False when there's no scrub copy (0.1.1 made none for items over 20 minutes; one is added later). */
   scrub?: boolean;
   /** Source codec as ffprobe names it ("prores", "h264"...). */
   codec?: string;
@@ -69,7 +69,8 @@ export interface MediaMeta {
   madeAt: number;
 }
 
-export type ProxyState = "waiting" | "claimed" | "making" | "ready" | "failed" | "offline";
+/** "not-media": a movie file with no picture (sound only); it's left out of the list. */
+export type ProxyState = "waiting" | "claimed" | "making" | "ready" | "failed" | "offline" | "not-media";
 
 export interface ProxyProgress {
   id: string;

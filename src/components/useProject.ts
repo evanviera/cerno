@@ -114,6 +114,14 @@ export function useProject(backend: Backend, root: string, secret: string, name:
         asked.current.add(id);
         jobs.push({ id, kind: d.kind, paths: d.paths });
       });
+      // Copies made without a scrub copy get one, from the review copy, by
+      // a computer that has it on disk (the native side checks).
+      drafts.forEach((d, i) => {
+        const id = got[i];
+        if (!id || have[id]?.scrub !== false || asked.current.has(`scrub:${id}`)) return;
+        asked.current.add(`scrub:${id}`);
+        jobs.push({ id, kind: "scrub", paths: d.paths });
+      });
       if (jobs.length) await backend.makeProxies(root, jobs, nameRef.current);
       window.clearTimeout(settleTimer.current);
       if (settling) settleTimer.current = window.setTimeout(() => void rescanRef.current(), SETTLE_MS);
@@ -222,7 +230,13 @@ export function useProject(backend: Backend, root: string, secret: string, name:
     [backend, root]
   );
 
-  const shots = useMemo(() => buildShots(files, ids), [files, ids]);
+  // Files that turned out to have no picture (sound-only movies) aren't shown.
+  const shots = useMemo(() => {
+    const all = buildShots(files, ids);
+    const hidden = (v: { id: string }) => !!v.id && progress[v.id]?.state === "not-media";
+    if (!all.some((s) => s.versions.some(hidden))) return all;
+    return all.map((s) => ({ ...s, versions: s.versions.filter((v) => !hidden(v)) })).filter((s) => s.versions.length > 0);
+  }, [files, ids, progress]);
   const state = useMemo(() => (events.length ? reduce(events) : EMPTY), [events]);
 
   const add = useCallback(

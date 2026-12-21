@@ -21,6 +21,12 @@ interface Props {
 
 export const STATUS_LABEL = { review: "In review", changes: "Needs changes", approved: "Approved" } as const;
 
+/** "MP4", "EXR sequence": so a movie named like a project file reads as a movie. */
+function typeOf(item: MediaItem): string {
+  const ext = (item.paths[0] ?? item.name).split(".").pop()?.toUpperCase() ?? "";
+  return item.kind === "sequence" ? `${ext} sequence` : ext;
+}
+
 function proxyNote(item: MediaItem, progress: ProxyProgress | undefined, ready: boolean): string | null {
   if (ready) return null;
   if (!item.id) return item.local ? "Reading…" : "Online only";
@@ -94,6 +100,7 @@ export function ShotList({ title, shots, state, progress, ready, poster, unread,
                   <span className="shot-meta">
                     <span className={`dot status-${status}`} title={STATUS_LABEL[status]} />
                     {top.label}
+                    <span className="faint"> · {typeOf(top)}</span>
                     {s.versions.length > 1 && <span className="faint"> · {s.versions.length} versions</span>}
                   </span>
                   {note && <span className="shot-note">{note}</span>}

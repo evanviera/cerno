@@ -6,11 +6,13 @@ export interface ByteSource {
   readonly size: number;
   /** Up to `length` bytes from `offset` (fewer only at the end of the file). */
   read(offset: number, length: number): Promise<Uint8Array>;
+  /** True when every byte is already in memory. */
+  readonly inMemory?: boolean;
 }
 
 export function memorySource(buffer: ArrayBuffer): ByteSource {
   const all = new Uint8Array(buffer);
-  return { size: all.byteLength, read: async (offset, length) => all.subarray(offset, Math.min(all.byteLength, offset + length)) };
+  return { size: all.byteLength, inMemory: true, read: async (offset, length) => all.subarray(offset, Math.min(all.byteLength, offset + length)) };
 }
 
 const totalOf = (res: Response) => Number(/\/(\d+)\s*$/.exec(res.headers.get("Content-Range") ?? "")?.[1] ?? NaN);
@@ -44,4 +46,161 @@ export async function rangeSource(url: string): Promise<ByteSource | null> {
       return out;
     }
   };
+}
+
+/**
+ * A source that keeps what it read in memory, and quietly reads more of the
+ * file around where the viewer is (the buffer the timeline shows), so
+ * scrubbing and stepping never wait on the disk or on a cloud drive. Holds
+ * at most `budget` bytes, in chunks; the chunks farthest from the focus go
+ * first.
+ */
+export interface Buffered extends ByteSource {
+  /** Byte ranges held now, sorted and merged. */
+  held(): [number, number][];
+  /** Where the viewer is (a byte offset); filling continues around it. */
+  focusAt(offset: number): void;
+  /** Called, at most a few times a second, when more is held. */
+  onChange: (() => void) | null;
+  close(): void;
+}
+
+const CHUNK = 1 << 20;
+
+export function buffered(src: ByteSource, budget: number): Buffered {
+  if (src.inMemory) {
+    return { size: src.size, inMemory: true, read: (o, l) => src.read(o, l), held: () => [[0, src.size]], focusAt() {}, onChange: null, close() {} };
+  }
+  const size = src.size;
+  const count = Math.ceil(size / CHUNK);
+  const limit = Math.max(4, Math.floor(budget / CHUNK));
+  const chunks = new Map<number, Uint8Array>();
+  const loading = new Map<number, Promise<Uint8Array>>();
+  let focus = 0;
+  let closed = false;
+  let wake: (() => void) | null = null;
+  let notifyAt = 0;
+  let notifyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const notify = () => {
+    if (notifyTimer) return;
+    const wait = Math.max(0, notifyAt - performance.now());
+    notifyTimer = setTimeout(() => {
+      notifyTimer = null;
+      notifyAt = performance.now() + 250;
+      if (!closed) out.onChange?.();
+    }, wait);
+  };
+
+  // Chunks the focus doesn't want go first (farthest first), then the least wanted.
+  const evict = () => {
+    if (chunks.size <= limit) return;
+    const rank = new Map<number, number>();
+    let r = 0;
+    for (const i of wanted()) rank.set(i, r++);
+    const cost = (i: number) => rank.get(i) ?? limit + Math.abs(i - focus);
+    const order = [...chunks.keys()].sort((a, b) => cost(b) - cost(a));
+    for (const i of order.slice(0, chunks.size - limit)) chunks.delete(i);
+  };
+
+  const load = (i: number): Promise<Uint8Array> => {
+    const have = chunks.get(i);
+    if (have) return Promise.resolve(have);
+    const running = loading.get(i);
+    if (running) return running;
+    const p = src
+      .read(i * CHUNK, Math.min(CHUNK, size - i * CHUNK))
+      .then((bytes) => {
+        if (!closed) {
+          chunks.set(i, bytes);
+          evict();
+          notify();
+        }
+        return bytes;
+      })
+      .finally(() => loading.delete(i));
+    loading.set(i, p);
+    return p;
+  };
+
+  // The chunks to hold for the current focus, nearest first: twice as many ahead as behind.
+  const wanted = function* (): Generator<number> {
+    const ahead = Math.min(count, Math.ceil((limit * 2) / 3));
+    const behind = Math.min(count, limit - ahead);
+    for (let k = 0; k < Math.max(ahead, behind * 2); k += 1) {
+      if (k < ahead && focus + k < count) yield focus + k;
+      if (k % 2 === 1 && (k + 1) / 2 <= behind && focus - (k + 1) / 2 >= 0) yield focus - (k + 1) / 2;
+    }
+  };
+
+  const fill = async () => {
+    while (!closed) {
+      let next = -1;
+      for (const i of wanted()) {
+        if (!chunks.has(i) && !loading.has(i)) {
+          next = i;
+          break;
+        }
+      }
+      if (next < 0) {
+        await new Promise<void>((r) => (wake = r));
+        continue;
+      }
+      try {
+        await load(next);
+      } catch {
+        // A read that fails here is tried again when something asks for it.
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      // Leave room for the viewer's own reads.
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  };
+
+  const out: Buffered = {
+    size,
+    async read(offset, length) {
+      const end = Math.min(size, offset + length);
+      if (end <= offset) return new Uint8Array(0);
+      const first = Math.floor(offset / CHUNK);
+      const last = Math.floor((end - 1) / CHUNK);
+      const parts = await Promise.all(Array.from({ length: last - first + 1 }, (_, k) => load(first + k)));
+      if (parts.length === 1) return parts[0].subarray(offset - first * CHUNK, end - first * CHUNK);
+      const bytes = new Uint8Array(end - offset);
+      parts.forEach((part, k) => {
+        const base = (first + k) * CHUNK;
+        const from = Math.max(offset, base);
+        const to = Math.min(end, base + part.byteLength);
+        bytes.set(part.subarray(from - base, to - base), from - offset);
+      });
+      return bytes;
+    },
+    held() {
+      const ranges: [number, number][] = [];
+      for (const i of [...chunks.keys()].sort((a, b) => a - b)) {
+        const a = i * CHUNK;
+        const b = Math.min(size, a + CHUNK);
+        const prev = ranges[ranges.length - 1];
+        if (prev && prev[1] === a) prev[1] = b;
+        else ranges.push([a, b]);
+      }
+      return ranges;
+    },
+    focusAt(offset) {
+      const i = Math.max(0, Math.min(count - 1, Math.floor(offset / CHUNK)));
+      if (i === focus) return;
+      focus = i;
+      wake?.();
+      wake = null;
+    },
+    onChange: null,
+    close() {
+      closed = true;
+      chunks.clear();
+      if (notifyTimer) clearTimeout(notifyTimer);
+      wake?.();
+    }
+  };
+  void fill();
+  return out;
 }

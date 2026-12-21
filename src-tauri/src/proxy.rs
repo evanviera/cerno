@@ -1,8 +1,10 @@
 //! Review copies. The computer that adds a file makes them, one job at a
 //! time, into `cerno-data/media/<id>/`: review.mp4 (GOP 12, no B-frames),
-//! scrub.mp4 (every frame a keyframe), poster.jpg, strip.jpg, or still.jpg for
-//! stills, then meta.json last, so a teammate never sees half a set. A claim
-//! file says who is making it, so two computers don't both do the work.
+//! scrub.mp4 (small, every frame a keyframe), poster.jpg, strip.jpg, or
+//! still.jpg for stills, then meta.json last, so a teammate never sees half a
+//! set. A claim file says who is making it, so two computers don't both do
+//! the work. Copies made before every item had a scrub copy get one later,
+//! from their review copy (`add_scrub`).
 
 use crate::ffmpeg::{self, Tools};
 use crate::store::{self, DATA};
@@ -92,6 +94,7 @@ impl Maker {
                 match result {
                     Ok(Ok(true)) => send(Progress { id, state: "ready", ..Default::default() }),
                     Ok(Ok(false)) => {}
+                    Ok(Err(e)) if e == ffmpeg::NO_PICTURE => send(Progress { id, state: "not-media", ..Default::default() }),
                     Ok(Err(e)) => send(Progress { id, state: "failed", error: Some(e), ..Default::default() }),
                     Err(_) => send(Progress { id, state: "failed", error: Some("Something went wrong making the review copy.".into()), ..Default::default() }),
                 }
@@ -166,6 +169,13 @@ fn s(p: &Path) -> String {
 pub(crate) fn make(w: &Work, device: &str, send: &dyn Fn(Progress)) -> Result<bool, String> {
     let id = &w.job.id;
     let dir = dir_of(&w.root, id);
+    if w.job.kind == "scrub" {
+        // In the background, on an item that already plays: a failure only means it scrubs from the review copy.
+        return Ok(add_scrub(w, device).unwrap_or_else(|e| {
+            eprintln!("scrub copy for {id}: {e}");
+            false
+        }));
+    }
     if dir.join("meta.json").exists() {
         return Ok(true);
     }
@@ -209,9 +219,15 @@ fn finish(dir: &Path, names: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// The scale that keeps square pixels, an even size, and at most `max` wide.
+/// The scale that makes square pixels, an even size, and at most `max` wide.
+/// The height comes from the display shape (`iw*sar`), so anamorphic sources
+/// (HDV's 1440x1080) aren't squashed.
 fn fit(max: u32) -> String {
-    format!("scale=w=trunc(min({max}\\,iw*sar)/2)*2:h=-2:flags=lanczos,setsar=1")
+    fit_with(max, "lanczos")
+}
+
+fn fit_with(max: u32, flags: &str) -> String {
+    format!("scale=w=trunc(min({max}\\,iw*sar)/2)*2:h=trunc(ow*ih/(iw*sar)/2)*2:flags={flags},setsar=1")
 }
 
 fn make_still(t: &Tools, src: &Path, dir: &Path) -> Result<serde_json::Value, String> {
@@ -240,9 +256,22 @@ fn sips(src: &Path, out: &Path) -> Result<(), String> {
     }
 }
 
-/// Longer than this, an item gets no scrub copy: scrubbing uses the review
-/// copy (GOP 12), and a feature-length cut doesn't need another gigabyte.
-const SCRUB_MAX_SECONDS: f64 = 20.0 * 60.0;
+/// Longer than this, the scrub copy is 384 px wide instead of 640, so a
+/// feature-length cut's adds about 6% to its review copy, not a third.
+const SMALL_SCRUB_SECONDS: f64 = 20.0 * 60.0;
+
+pub fn scrub_width(seconds: f64) -> u32 {
+    if seconds > SMALL_SCRUB_SECONDS {
+        384
+    } else {
+        640
+    }
+}
+
+/// Height for `width` at the review copy's shape.
+fn scrub_height(width: u32, rw: u32, rh: u32) -> u32 {
+    ((rh as u64 * width as u64 / rw.max(1) as u64) as u32).max(2)
+}
 
 /// The frames the strip shows: the middle of each twentieth of the item, the
 /// tiles the timeline's hover preview picks. Never the last frame: seeking to
@@ -289,14 +318,9 @@ fn make_movie(t: &Tools, w: &Work, sources: &[PathBuf], dir: &Path, id: &str, se
     let rate = format!("{}/{}", probe.fps.0, probe.fps.1);
     let fps = probe.fps.0 as f64 / probe.fps.1 as f64;
     let expected = probe.frames.max(1) as f64;
-    let with_scrub = expected / fps <= SCRUB_MAX_SECONDS;
     let (rw, rh) = review_size(probe.width, probe.height);
-    let sh = (probe.height as u64 * 640 / probe.width.max(1) as u64).max(2) as u32;
-    let graph = if with_scrub {
-        format!("[0:v]{pre}split=2[a][b];[a]{},format=yuv420p[r];[b]scale=w=640:h=-2:flags=bilinear,setsar=1,format=yuv420p[s]", fit(1920))
-    } else {
-        format!("[0:v]{pre}{},format=yuv420p[r]", fit(1920))
-    };
+    let sw = scrub_width(expected / fps).min(rw);
+    let graph = format!("[0:v]{pre}split=2[a][b];[a]{},format=yuv420p[r];[b]{},format=yuv420p[s]", fit(1920), fit_with(sw, "bilinear"));
     let mut args = input;
     args.extend(["-filter_complex".into(), graph, "-map".into(), "[r]".into()]);
     let audio = ["-c:a", "aac", "-b:a", "192k", "-ac", "2"].map(String::from);
@@ -307,12 +331,10 @@ fn make_movie(t: &Tools, w: &Work, sources: &[PathBuf], dir: &Path, id: &str, se
     args.extend(t.encoder.review_args(ffmpeg::review_kbps(rw, rh, fps)));
     args.extend(["-r", &rate, "-fps_mode", "cfr", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-movflags", "+faststart", "-f", "mp4"].iter().map(|x| x.to_string()));
     args.push(s(&part(dir, "review.mp4")));
-    if with_scrub {
-        args.extend(["-map".into(), "[s]".into(), "-an".into()]);
-        args.extend(t.encoder.scrub_args(ffmpeg::scrub_kbps(640, sh, fps)));
-        args.extend(["-r", &rate, "-fps_mode", "cfr", "-movflags", "+faststart", "-f", "mp4"].iter().map(|x| x.to_string()));
-        args.push(s(&part(dir, "scrub.mp4")));
-    }
+    args.extend(["-map".into(), "[s]".into(), "-an".into()]);
+    args.extend(t.encoder.scrub_args(ffmpeg::scrub_kbps(sw, scrub_height(sw, rw, rh), fps)));
+    args.extend(["-r", &rate, "-fps_mode", "cfr", "-movflags", "+faststart", "-f", "mp4"].iter().map(|x| x.to_string()));
+    args.push(s(&part(dir, "scrub.mp4")));
     // The sound on its own as well, so a long cut can stream it (the player
     // can't hold a feature's decoded sound in memory).
     if probe.has_audio {
@@ -353,12 +375,9 @@ fn make_movie(t: &Tools, w: &Work, sources: &[PathBuf], dir: &Path, id: &str, se
     // still plays, so a strip that fails doesn't fail the item.
     let _ = fs::remove_file(part(dir, "strip.jpg"));
     let strip_ok = ffmpeg::run(t, &strip, |_| {}).is_ok() && part(dir, "strip.jpg").is_file();
-    let mut names = vec!["review.mp4", "poster.jpg"];
+    let mut names = vec!["review.mp4", "scrub.mp4", "poster.jpg"];
     if strip_ok {
         names.push("strip.jpg");
-    }
-    if with_scrub {
-        names.push("scrub.mp4");
     }
     if probe.has_audio {
         names.push("audio.m4a");
@@ -368,14 +387,58 @@ fn make_movie(t: &Tools, w: &Work, sources: &[PathBuf], dir: &Path, id: &str, se
     if probe.has_audio {
         meta["audio"] = json!("audio.m4a");
     }
-    if !with_scrub {
-        meta["scrub"] = json!(false);
-    }
     if let Some(tc) = probe.timecode {
         meta["dropFrame"] = json!(tc.contains(';'));
         meta["timecode"] = json!(tc);
     }
     Ok(meta)
+}
+
+/// A scrub copy for an item whose copies were made without one (`scrub:
+/// false`: 0.1.1's cuts over 20 minutes), made from its review copy by a
+/// computer that has that copy on disk. The item plays the whole time; the
+/// new copy appears when meta.json changes, last. Ok(false): not now.
+fn add_scrub(w: &Work, device: &str) -> Result<bool, String> {
+    let dir = dir_of(&w.root, &w.job.id);
+    let Ok(text) = fs::read_to_string(dir.join("meta.json")) else { return Ok(false) };
+    let meta: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if meta["scrub"] != json!(false) || meta["kind"] == "image" {
+        return Ok(true);
+    }
+    let own = format!("claim-{}.json", &device[..16]);
+    if claimed_by(&dir, &own, now_ms()).is_some() {
+        return Ok(false);
+    }
+    let review = dir.join("review.mp4");
+    let on_disk = fs::metadata(&review).map(|m| !crate::scan::online_only(&m)).unwrap_or(false);
+    if !on_disk {
+        return Ok(false);
+    }
+    let t = ffmpeg::tools()?;
+    let _claim = Claim::take(&dir, &own, device, &w.name)?;
+    let frames = meta["frames"].as_u64().unwrap_or(0);
+    let (n, d) = (meta["fps"][0].as_f64().unwrap_or(24.0), meta["fps"][1].as_f64().unwrap_or(1.0));
+    let fps = if n > 0.0 && d > 0.0 { n / d } else { 24.0 };
+    let (rw, rh) = (meta["width"].as_u64().unwrap_or(1920) as u32, meta["height"].as_u64().unwrap_or(1080) as u32);
+    let sw = scrub_width(frames as f64 / fps).min(rw);
+    let mut args: Vec<String> = vec!["-i".into(), s(&review), "-map".into(), "0:v:0".into(), "-an".into(), "-vf".into(), format!("{},format=yuv420p", fit_with(sw, "bilinear"))];
+    args.extend(t.encoder.scrub_args(ffmpeg::scrub_kbps(sw, scrub_height(sw, rw, rh), fps)));
+    // Frame for frame: the review copy is already constant-rate.
+    args.extend(["-fps_mode", "passthrough", "-movflags", "+faststart", "-f", "mp4"].iter().map(|x| x.to_string()));
+    args.push(s(&part(&dir, "scrub.mp4")));
+    let made = ffmpeg::run(t, &args, |_| {}).and_then(|_| ffmpeg::count_frames(t, &part(&dir, "scrub.mp4")));
+    if made != Ok(frames) {
+        let _ = fs::remove_file(part(&dir, "scrub.mp4"));
+        return Err(made.map_or_else(|e| e, |got| format!("scrub copy has {got} frames, not {frames}")));
+    }
+    finish(&dir, &["scrub.mp4"])?;
+    // meta.json as it is now (only the computer holding a claim changes it).
+    let mut meta: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.join("meta.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    if let Some(m) = meta.as_object_mut() {
+        m.remove("scrub");
+    }
+    store::write_atomic(&dir.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap().as_bytes())?;
+    Ok(true)
 }
 
 /// meta.json text for each id that has review copies.

@@ -223,6 +223,17 @@
   border-radius: var(--ui-radius-pill);
 }
 
+/* What's held in memory, ready to scrub. */
+.timeline-buffer {
+  position: absolute;
+  top: 13px;
+  min-width: 1px;
+  height: 2px;
+  background: var(--ui-text-faint);
+  border-radius: var(--ui-radius-pill);
+  pointer-events: none;
+}
+
 .timeline-loop {
   position: absolute;
   top: 10px;

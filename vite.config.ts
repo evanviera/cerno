@@ -21,7 +21,7 @@ const linkPages: Plugin = {
 
 export default defineConfig(({ mode }) => ({
   plugins: [react(), linkPages],
-  define: { __APP_VERSION__: JSON.stringify(version) },
+  define: { __APP_VERSION__: JSON.stringify(version), __SELFTEST__: JSON.stringify(process.env.VITE_CERNO_SELFTEST ?? "") },
   clearScreen: false,
   server: { strictPort: true },
   build:
