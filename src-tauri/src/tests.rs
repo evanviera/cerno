@@ -310,3 +310,42 @@ fn makes_review_copies() {
     assert!(!long.join("scrub.mp4").exists());
     assert!(long.join("strip.jpg").is_file() && long.join("review.mp4").is_file());
 }
+
+/// Real files on a real machine, by hand: `CERNO_REAL_DIR=<folder> cargo test
+/// --release real_folder -- --ignored --nocapture`. Makes review copies for
+/// every local movie in the folder (into its cerno-data/) with whatever ffmpeg
+/// `ffmpeg::find` picks (put the bundled one first on the PATH), and reports
+/// the encoder, time and sizes. Use a copy of the files, not a team folder.
+#[test]
+#[ignore]
+fn real_folder() {
+    let Some(dir) = std::env::var_os("CERNO_REAL_DIR") else { return };
+    let root = std::path::PathBuf::from(dir);
+    let t = ffmpeg::tools().expect("ffmpeg");
+    println!("ffmpeg {} at {}, encoder {}", t.version, t.ffmpeg.display(), t.encoder.name());
+    let me = public();
+    for f in scan::scan(&root) {
+        let ext = f.path.rsplit('.').next().unwrap_or("").to_lowercase();
+        if !["mov", "mp4", "m4v", "mxf", "mkv"].contains(&ext.as_str()) || !f.local {
+            continue;
+        }
+        let id = ids::media_id(&root, std::slice::from_ref(&f.path));
+        let started = std::time::Instant::now();
+        let work = proxy::Work { root: root.clone(), job: proxy::Job { id: id.clone(), kind: "video".into(), paths: vec![f.path.clone()], fps: None }, name: "Studio test".into() };
+        let made = proxy::make(&work, &me, &|_p: proxy::Progress| {});
+        let secs = started.elapsed().as_secs_f64();
+        let media = root.join("cerno-data/media").join(&id);
+        let size = |n: &str| fs::metadata(media.join(n)).map(|m| m.len() as f64 / 1e6).unwrap_or(0.0);
+        let meta = fs::read_to_string(media.join("meta.json")).unwrap_or_default();
+        println!(
+            "{}\n  id {id} made {made:?} in {secs:.0}s; review {:.0} MB, scrub {:.0} MB, audio {:.0} MB, source {:.0} MB\n  {}",
+            f.path,
+            size("review.mp4"),
+            size("scrub.mp4"),
+            size("audio.m4a"),
+            f.size as f64 / 1e6,
+            meta.replace('\n', " ")
+        );
+        assert!(matches!(made, Ok(true)), "{made:?}");
+    }
+}
