@@ -72,6 +72,34 @@ try {
     }
     console.log(`${n}: ${v}`);
   }
+  checkShipped(target("ffmpeg"));
 } finally {
   rmSync(work, { recursive: true, force: true });
+}
+
+/**
+ * The app's own steps, run on the binary it ships. 0.1.0 shipped an ffmpeg
+ * that couldn't run the app's encoder check (it used lavfi, which the Mac
+ * build leaves out), so every file failed to prepare. Fail the build instead.
+ */
+function checkShipped(ff) {
+  const list = (what) => execFileSync(ff, ["-hide_banner", `-${what}`], { encoding: "utf8" });
+  const encoders = list("encoders");
+  const filters = list("filters");
+  const muxers = list("muxers");
+  const missing = [
+    ...["aac", "mjpeg"].filter((e) => !encoders.includes(` ${e} `)),
+    ...["scale", "split", "setpts", "setsar", "hstack", "format"].filter((f) => !filters.includes(` ${f} `)),
+    ...["mp4", "image2", "null"].filter((m) => !new RegExp(`\\s${m}\\s`).test(muxers))
+  ];
+  if (missing.length) throw new Error(`The bundled ffmpeg is missing ${missing.join(", ")}, which Cerno needs to make review copies.`);
+  if (triple.includes("apple-darwin") && process.arch === "arm64") {
+    // Exactly what ffmpeg::works does: raw frames on stdin into VideoToolbox.
+    const frame = Buffer.alloc((320 * 240 * 3) / 2, 128);
+    frame.fill(16, 0, 320 * 240);
+    execFileSync(ff, ["-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "320x240", "-r", "24", "-i", "pipe:0", "-frames:v", "3", "-c:v", "h264_videotoolbox", "-b:v", "2000k", "-maxrate", "3200k", "-bufsize", "4000k", "-allow_sw", "1", "-profile:v", "high", "-g", "12", "-bf", "0", "-f", "null", "-"], { input: Buffer.concat([frame, frame, frame]), stdio: ["pipe", "inherit", "inherit"] });
+    console.log("ffmpeg: VideoToolbox encodes");
+  } else if (triple.includes("windows") && !/ h264_(mf|nvenc|qsv|amf) /.test(encoders)) {
+    throw new Error("The bundled ffmpeg has no Windows H.264 encoder (Media Foundation, NVENC, Quick Sync or AMF).");
+  }
 }

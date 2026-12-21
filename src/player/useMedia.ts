@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import type { MediaMeta } from "../types";
+import { STREAM_AUDIO_SECONDS, type AudioInput } from "./audio.js";
+import { memorySource, type ByteSource } from "./bytes.js";
 import { Player } from "./player.js";
 
 // Loads one version for viewing: a Player for movies and sequences, an image
@@ -9,8 +11,12 @@ import { Player } from "./player.js";
 export interface MediaLoader {
   key: string;
   meta: MediaMeta;
-  /** Proxy file bytes by name ("review.mp4", "scrub.mp4"). */
+  /** Proxy file bytes by name ("review.mp4", "scrub.mp4"), whole. */
   bytes(file: string): Promise<ArrayBuffer | null>;
+  /** The file read in pieces as needed, where the loader can (the app's folder). */
+  source?(file: string): Promise<ByteSource | null>;
+  /** A URL a media element can stream from, where the loader has one. */
+  streamUrl?(file: string): string | null;
   /** URL for an image file ("still.jpg"). */
   imageUrl(file: string): Promise<string | null>;
   maxFrames?: number;
@@ -50,9 +56,14 @@ export function useMedia(loader: MediaLoader | null): LoadedMedia {
         if (!dead) setMedia({ key: loader.key, player: null, still: img, width: img.naturalWidth, height: img.naturalHeight, loading: false, error: null });
         return;
       }
-      const [review, scrub] = await Promise.all([loader.bytes("review.mp4"), loader.bytes("scrub.mp4")]);
+      const open = async (file: string): Promise<ByteSource | null> => {
+        if (loader.source) return loader.source(file);
+        const buf = await loader.bytes(file);
+        return buf ? memorySource(buf) : null;
+      };
+      const [review, scrub] = await Promise.all([open("review.mp4"), meta.scrub === false ? null : open("scrub.mp4")]);
       if (!review) throw new Error("The review copy isn't here yet. It may still be syncing.");
-      player = await Player.load({ review, scrub, fps: meta.fps, frames: meta.frames, audio: meta.hasAudio }, { maxFrames: loader.maxFrames });
+      player = await Player.load({ review, scrub, fps: meta.fps, frames: meta.frames, audio: meta.hasAudio ? await audioFor(loader, review) : null }, { maxFrames: loader.maxFrames });
       if (dead) {
         player.destroy();
         return;
@@ -68,4 +79,22 @@ export function useMedia(loader: MediaLoader | null): LoadedMedia {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   return media;
+}
+
+/**
+ * Where the sound comes from. Copies made since 0.1.1 have it on its own
+ * (audio.m4a); older ones, and client links, only inside review.mp4. Short
+ * items decode it once; long ones stream it through a media element.
+ */
+async function audioFor(loader: MediaLoader, review: ByteSource): Promise<AudioInput | null> {
+  const meta = loader.meta;
+  const seconds = (meta.frames * meta.fps[1]) / meta.fps[0];
+  const url = loader.streamUrl?.(meta.audio ?? "review.mp4") ?? null;
+  if (seconds > STREAM_AUDIO_SECONDS && url) return { kind: "stream", url };
+  const own = meta.audio ? await loader.bytes(meta.audio) : null;
+  if (seconds > STREAM_AUDIO_SECONDS) {
+    const bytes = own ?? (await review.read(0, review.size));
+    return { kind: "stream", url: URL.createObjectURL(new Blob([bytes as BlobPart], { type: own ? "audio/mp4" : "video/mp4" })) };
+  }
+  return { kind: "buffer", data: own ?? (await review.read(0, review.size)).slice().buffer };
 }

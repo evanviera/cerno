@@ -4,7 +4,8 @@ import { buildShots, groupFiles, parseVersion } from "../../src/lib/shots.js";
 import { framesToTimecode, parseTimecode, timecodeAt } from "../../src/lib/timecode.js";
 import { newSecret, publicKey, signEvent, verifyEvent, type CernoEvent } from "../../src/lib/events.js";
 import { reduce, statusOf } from "../../src/lib/state.js";
-import { CHUNK, contentKey, liveRoom, newKey, openFile, openText, sealFile, sealText, shareId } from "../../src/lib/seal.js";
+import { CHUNK, contentKey, liveRoom, newKey, openFile, openStream, openText, sealedSize, sealFile, sealStream, sealText, shareId } from "../../src/lib/seal.js";
+import { memorySource } from "../../src/player/bytes.js";
 import { estimateOffset, followAction } from "../../src/lib/live.js";
 import { clientAllowed, parseShareUrl, shareUrl, teamEventsFor } from "../../src/lib/share.js";
 import { placeFrom } from "../../src/viewer/useShareLink.js";
@@ -15,6 +16,23 @@ describe("shots", () => {
   it("reads versions from names", () => {
     expect(parseVersion("sh010_comp_v003")).toMatchObject({ base: "sh010_comp", version: 3, digits: 3 });
     expect(parseVersion("sh010_comp")).toMatchObject({ version: null });
+    expect(parseVersion("sh010_comp_v003_review")).toMatchObject({ base: "sh010_comp", version: 3 });
+    expect(parseVersion("v002_sh010")).toMatchObject({ base: "sh010", version: 2 });
+    expect(parseVersion("Cut_20261215_v4")).toMatchObject({ base: "Cut", version: 4 });
+    expect(parseVersion("Cut 261215 v4")).toMatchObject({ base: "Cut", version: 4 });
+  });
+  it("takes the first version and drops dates, so an edit's versions are one shot", () => {
+    const names = [
+      "Sky_PartTwo_Feature_DialogueLed_Master_2026-12-14_v69_COMP_ANIM_1920x1080_Reel_02_07_NewGirlsHovel_Ref_h264.mp4",
+      "Sky_PartTwo_Feature_DialogueLed_Master_2026-12-15_v70_COMP_1920x1080_Reel_01_v09_h264.mp4",
+      "Sky_PartTwo_Feature_DialogueLed_Master_2026-12-15_v71_COMP_1920x1080_h264.mp4",
+      "RP_ref.prproj.mp4"
+    ];
+    const shots = buildShots(names.map((n) => file(`2026-12-15/${n}`)));
+    expect(shots).toHaveLength(2);
+    const master = shots.find((s) => s.name === "Sky_PartTwo_Feature_DialogueLed_Master")!;
+    expect(master.versions.map((v) => v.label)).toEqual(["v69", "v70", "v71"]);
+    expect(shots.find((s) => s.name === "RP_ref.prproj")?.versions[0].label).toBe("v1");
   });
   it("groups versions into shots and frames into sequences", () => {
     const files = [file("sh010/sh010_v001.mov"), file("sh010/sh010_v002.mov"), ...[1001, 1002, 1003].map((n) => file(`sh020/v004/comp.${n}.exr`)), file("art/key.png")];
@@ -71,6 +89,30 @@ describe("sealing", () => {
     const flipped = sealed.slice();
     flipped[100] ^= 1;
     await expect(openFile(flipped, key, "abc.review.mp4")).rejects.toThrow();
+  });
+  it("seals and opens a piece at a time, in the same layout", async () => {
+    const key = contentKey(newKey());
+    const plain = new Uint8Array(CHUNK * 3 + 777);
+    for (let i = 0; i < plain.length; i += 1) plain[i] = (i * 7) % 253;
+    const src = memorySource(plain.buffer);
+    const pieces: Uint8Array[] = [];
+    for await (const p of sealStream((at, n) => src.read(at, n), src.size, key, "f.review.mp4", CHUNK + 5)) pieces.push(p);
+    expect(pieces.slice(0, -1).every((p) => p.length === CHUNK + 5)).toBe(true);
+    const sealed = Buffer.concat(pieces);
+    expect(sealed.length).toBe(sealedSize(plain.length));
+    expect(Buffer.from(await openFile(sealed, key, "f.review.mp4")).equals(Buffer.from(plain))).toBe(true);
+    // opening as it downloads, in odd-sized pieces
+    let at = 0;
+    const next = async () => (at < sealed.length ? sealed.subarray(at, (at += 70_001)) : null);
+    expect(Buffer.from(await openStream(next, key, "f.review.mp4")).equals(Buffer.from(plain))).toBe(true);
+    let cut = 0;
+    const short = sealed.subarray(0, sealed.length - 10);
+    await expect(openStream(async () => (cut < short.length ? short.subarray(cut, (cut += 1 << 20)) : null), key, "f.review.mp4")).rejects.toThrow();
+    // an empty file still has one (empty) chunk
+    const empty: Uint8Array[] = [];
+    for await (const p of sealStream(async () => new Uint8Array(0), 0, key, "e", 1 << 20)) empty.push(p);
+    expect(Buffer.concat(empty).length).toBe(sealedSize(0));
+    expect((await openFile(Buffer.concat(empty), key, "e")).length).toBe(0);
   });
   it("seals text and names rooms and links", () => {
     const k = contentKey(newKey());

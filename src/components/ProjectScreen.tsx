@@ -42,6 +42,11 @@ interface Props {
   link: { media: string; frame: number } | null;
 }
 
+function sizeLabel(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  return `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
+}
+
 export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, onSettings, onOpenFolder, onConfig, link }: Props) {
   const project = useProject(backend, root, secret, config.name);
   const { shots, metas, state, me } = project;
@@ -74,14 +79,14 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   }, [link, shots]);
 
   const loader: MediaLoader | null = useMemo(
-    () => (item?.id && meta ? { key: item.id, meta, bytes: (f) => backend.readMedia(root, item.id, f), imageUrl: async (f) => backend.mediaUrl(root, item.id, f) } : null),
+    () => (item?.id && meta ? { key: item.id, meta, bytes: (f) => backend.readMedia(root, item.id, f), source: (f) => backend.mediaSource(root, item.id, f), streamUrl: (f) => backend.mediaUrl(root, item.id, f), imageUrl: async (f) => backend.mediaUrl(root, item.id, f) } : null),
     [backend, root, item?.id, meta]
   );
   const media = useMedia(loader);
   const otherItem = compare ? shot?.versions.find((v) => v.id === compare.other) ?? null : null;
   const otherMeta = otherItem ? metas[otherItem.id] ?? null : null;
   const otherLoader: MediaLoader | null = useMemo(
-    () => (otherItem && otherMeta ? { key: `cmp:${otherItem.id}`, meta: otherMeta, bytes: (f) => backend.readMedia(root, otherItem.id, f), imageUrl: async (f) => backend.mediaUrl(root, otherItem.id, f), maxFrames: 36 } : null),
+    () => (otherItem && otherMeta ? { key: `cmp:${otherItem.id}`, meta: { ...otherMeta, hasAudio: false }, bytes: (f) => backend.readMedia(root, otherItem.id, f), source: (f) => backend.mediaSource(root, otherItem.id, f), imageUrl: async (f) => backend.mediaUrl(root, otherItem.id, f), maxFrames: 36 } : null),
     [backend, root, otherItem?.id, otherMeta]
   );
   const otherMedia = useMedia(otherLoader);
@@ -263,9 +268,25 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
         ) : progress?.state === "making" ? (
           <>Preparing a review copy… {Math.round((progress.pct ?? 0) * 100)}%</>
         ) : progress?.state === "failed" ? (
-          <>Couldn't prepare this file. {progress.error}</>
+          <div className="seq-ask">
+            <p>Couldn't prepare this file. {progress.error}</p>
+            <div className="row">
+              <button className="btn" onClick={() => void project.retry(item)}>
+                Try again
+              </button>
+            </div>
+          </div>
+        ) : item.paths[0] in project.downloads ? (
+          <>Downloading from the cloud… {Math.round((project.downloads[item.paths[0]] ?? 0) * 100)}%</>
         ) : !item.local ? (
-          <>This file is online only on this computer. Its review copy appears once whoever added it has prepared it.</>
+          <div className="seq-ask">
+            <p>This file is online only on this computer, and nobody has prepared it yet. Its review copy appears here once someone who has the file opens this folder, or you can download it and prepare it here.</p>
+            <div className="row">
+              <button className="btn is-primary" data-testid="download" onClick={() => void project.download(item)}>
+                Download and prepare ({sizeLabel(item.size)})
+              </button>
+            </div>
+          </div>
         ) : progress?.state === "claimed" ? (
           <>Being prepared on {progress.by ?? "another computer"}…</>
         ) : (

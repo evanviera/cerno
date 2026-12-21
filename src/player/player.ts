@@ -1,3 +1,5 @@
+import { makeAudio, type AudioInput, type AudioOut } from "./audio.js";
+import type { ByteSource } from "./bytes";
 import { demux } from "./demux.js";
 import { FrameSource } from "./frames.js";
 
@@ -8,13 +10,13 @@ import { FrameSource } from "./frames.js";
 // (that matters in a live session). Paused, it always lands on the exact frame.
 
 export interface PlayerSources {
-  review: ArrayBuffer;
-  scrub?: ArrayBuffer | null;
+  review: ByteSource;
+  scrub?: ByteSource | null;
   /** Frame rate as a ratio. */
   fps: [number, number];
   /** Known frame count from meta.json; the track's own count wins if they differ. */
   frames?: number;
-  audio?: boolean;
+  audio?: AudioInput | null;
 }
 
 export interface PlayerState {
@@ -38,10 +40,8 @@ export class Player {
   readonly height: number;
   private full: FrameSource;
   private scrub: FrameSource | null;
-  private audioCtx: AudioContext | null = null;
-  private audioBuf: AudioBuffer | null = null;
-  private audioNode: AudioBufferSourceNode | null = null;
-  private gain: GainNode | null = null;
+  private audio: AudioOut | null = null;
+  private dead = false;
   private listeners = new Set<Listener>();
   private raf = 0;
   /** Clock anchor: at `t0` (ms, performance.now) we were at frame `f0`. */
@@ -72,28 +72,26 @@ export class Player {
     if (src.scrub) {
       try {
         const st = await demux(src.scrub);
-        if (st.decodeOrder.length === track.decodeOrder.length && (await FrameSource.supported(st))) scrub = new FrameSource(st, { maxFrames: 400 });
+        if (st.count === track.count && (await FrameSource.supported(st))) scrub = new FrameSource(st, { maxFrames: 400 });
       } catch {
         scrub = null;
       }
     }
     const fps = src.fps[1] ? src.fps[0] / src.fps[1] : track.fps;
     const player = new Player(full, scrub, fps);
-    if (src.audio) void player.loadAudio(src.review);
+    if (src.audio) void player.loadAudio(src.audio);
     await player.seek(0);
     return player;
   }
 
-  private async loadAudio(buffer: ArrayBuffer) {
-    try {
-      this.audioCtx = new AudioContext();
-      this.audioBuf = await this.audioCtx.decodeAudioData(buffer.slice(0));
-      this.gain = this.audioCtx.createGain();
-      this.gain.connect(this.audioCtx.destination);
-      this.gain.gain.value = this.state.muted ? 0 : 1;
-    } catch {
-      this.audioBuf = null;
+  private async loadAudio(input: AudioInput) {
+    const audio = await makeAudio(input, this.state.muted);
+    if (this.dead) {
+      audio?.destroy();
+      return;
     }
+    this.audio = audio;
+    this.restartAudio();
   }
 
   subscribe(fn: Listener): () => void {
@@ -224,7 +222,7 @@ export class Player {
   }
 
   setMuted(muted: boolean) {
-    if (this.gain) this.gain.gain.value = muted ? 0 : 1;
+    this.audio?.setMuted(muted);
     this.emit({ muted });
   }
 
@@ -237,6 +235,15 @@ export class Player {
   private tick = () => {
     if (!this.state.playing) return;
     const rate = this.state.rate;
+    // Streamed sound can start late or drift: the picture follows it.
+    const heard = rate > 0 ? this.audio?.position() : null;
+    if (heard != null) {
+      const now = performance.now();
+      if (Math.abs(heard * this.fps - this.clockFrame(now)) > this.fps * 0.03) {
+        this.f0 = heard * this.fps;
+        this.t0 = now;
+      }
+    }
     const lo = this.state.loop?.in ?? 0;
     const hi = this.state.loop?.out ?? this.count - 1;
     let target = Math.floor(this.clockFrame() + 1e-6);
@@ -285,26 +292,13 @@ export class Player {
   };
 
   private restartAudio() {
-    this.stopAudio();
-    if (!this.audioCtx || !this.audioBuf || !this.state.playing || this.state.rate <= 0) return;
-    void this.audioCtx.resume();
-    const node = this.audioCtx.createBufferSource();
-    node.buffer = this.audioBuf;
-    node.playbackRate.value = this.state.rate;
-    node.connect(this.gain!);
-    const offset = this.clockFrame() / this.fps;
-    if (offset < this.audioBuf.duration) node.start(0, offset);
-    this.audioNode = node;
+    if (!this.audio) return;
+    if (!this.state.playing || this.state.rate <= 0) this.audio.stop();
+    else this.audio.start(this.clockFrame() / this.fps, this.state.rate);
   }
 
   private stopAudio() {
-    try {
-      this.audioNode?.stop();
-    } catch {
-      // not started
-    }
-    this.audioNode?.disconnect();
-    this.audioNode = null;
+    this.audio?.stop();
   }
 
   /** Decoded full-size frame as a bitmap (exports, Locus, Limn cards). */
@@ -313,9 +307,10 @@ export class Player {
   }
 
   destroy() {
+    this.dead = true;
     cancelAnimationFrame(this.raf);
-    this.stopAudio();
-    void this.audioCtx?.close();
+    this.audio?.destroy();
+    this.audio = null;
     this.full.close();
     this.scrub?.close();
     this.listeners.clear();

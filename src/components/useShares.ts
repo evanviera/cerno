@@ -4,8 +4,9 @@ import type { AppConfig, MediaItem } from "../types";
 import type { Project } from "./useProject";
 import type { ShareInfo } from "../lib/events";
 import { serviceUrl } from "../lib/live.js";
-import { contentKey, newKey, sealFile, shareId } from "../lib/seal.js";
-import { clientAllowed, createShare, deleteShare, fileName, listNotes, MANIFEST, markReady, postNote, shareUrl, teamEventsFor, uploadFile, type ShareManifest } from "../lib/share.js";
+import { contentKey, newKey, sealedSize, sealFile, sealStream, shareId } from "../lib/seal.js";
+import { clientAllowed, createShare, deleteShare, fileName, listNotes, MANIFEST, markReady, PART_BYTES, postNote, shareUrl, teamEventsFor, uploadFile, uploadParts, type ShareManifest } from "../lib/share.js";
+import type { ByteSource } from "../player/bytes";
 import { findMedia } from "../lib/shots.js";
 
 // Making client links, and bringing clients' notes back into the folder.
@@ -13,6 +14,9 @@ import { findMedia } from "../lib/shots.js";
 // the one that copies the link's notes into cerno-data/notes/client-<id>.jsonl.
 
 const MINE = "cerno:shares";
+/** A client's browser holds each review copy whole, so links take files up to this size for now. */
+const MAX_LINK_FILE = 2 * 1024 ** 3;
+const gb = (n: number) => `${(n / 1024 ** 3).toFixed(1)} GB`;
 
 function mine(): Record<string, { token: string; last: number }> {
   try {
@@ -56,19 +60,20 @@ export function useShares({ backend, project, config }: { backend: Backend; proj
       const key = newKey();
       const id = shareId(key);
       const ckey = contentKey(key, o.password);
-      const files: { name: string; bytes: Uint8Array }[] = [];
+      const files: { name: string; src: ByteSource }[] = [];
       const manifest: ShareManifest = { format: 1, title: o.title, from: config.name, createdAt: Date.now(), downloads: o.downloads, items: [], notes: [] };
       let i = 0;
       for (const item of o.items) {
         const meta = p.metas[item.id];
         if (!meta) continue;
-        progress((i++ / o.items.length) * 0.3, `Reading ${item.label}`);
-        const names = meta.kind === "image" ? ["still.jpg", "poster.jpg"] : ["review.mp4", "scrub.mp4", "poster.jpg"];
+        progress((i++ / o.items.length) * 0.05, `Reading ${item.label}`);
+        const names = meta.kind === "image" ? ["still.jpg", "poster.jpg"] : ["review.mp4", ...(meta.scrub === false ? [] : ["scrub.mp4"]), "poster.jpg"];
         const got: string[] = [];
         for (const n of names) {
-          const buf = await backend.readMedia(p.root, item.id, n);
-          if (!buf) continue;
-          files.push({ name: fileName(item.id, n), bytes: await sealFile(new Uint8Array(buf), ckey, fileName(item.id, n)) });
+          const src = await backend.mediaSource(p.root, item.id, n);
+          if (!src) continue;
+          if (src.size > MAX_LINK_FILE) throw new Error(`The review copy of ${item.label} is ${gb(src.size)}. Links take review copies up to ${gb(MAX_LINK_FILE)} for now, so send a shorter version.`);
+          files.push({ name: fileName(item.id, n), src });
           got.push(n);
         }
         const hit = findMedia(p.shots, item.id);
@@ -76,17 +81,19 @@ export function useShares({ backend, project, config }: { backend: Backend; proj
         if (o.includeNotes) manifest.notes.push(...p.events.filter((e) => e.media === item.id || (e.target && p.state.byId.get(e.target)?.media === item.id)));
       }
       if (!manifest.items.length) throw new Error("None of these versions have review copies yet.");
-      files.push({ name: MANIFEST, bytes: await sealFile(new TextEncoder().encode(JSON.stringify(manifest)), ckey, MANIFEST) });
-      const size = files.reduce((s, f) => s + f.bytes.length, 0);
+      const sealedManifest = await sealFile(new TextEncoder().encode(JSON.stringify(manifest)), ckey, MANIFEST);
+      const size = files.reduce((t, f) => t + sealedSize(f.src.size), 0) + sealedManifest.length;
       const expires = Date.now() + o.days * 86_400_000;
-      progress(0.3, "Starting the link");
+      progress(0.05, "Starting the link");
       const { token } = await createShare(service, { id, expires, downloads: o.downloads, password: !!o.password, size }, config.account ? (config.account as never) : null, secret);
+      // Each file is sealed and sent a part at a time, so a long cut is never held whole.
       let sent = 0;
-      for (const f of files) {
-        progress(0.3 + (sent / size) * 0.7, "Uploading");
-        await uploadFile(service, id, token, f.name, f.bytes, (q) => progress(0.3 + ((sent + q * f.bytes.length) / size) * 0.7, "Uploading"));
-        sent += f.bytes.length;
-      }
+      const step = (bytes: number) => {
+        sent += bytes;
+        progress(0.05 + (sent / size) * 0.95, "Uploading");
+      };
+      for (const f of files) await uploadParts(service, id, token, f.name, sealStream((at, n) => f.src.read(at, n), f.src.size, ckey, f.name, PART_BYTES), step);
+      await uploadFile(service, id, token, MANIFEST, sealedManifest);
       await markReady(service, id, token);
       const m = mine();
       m[id] = { token, last: 0 };

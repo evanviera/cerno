@@ -1,3 +1,4 @@
+import { rangeSource } from "../player/bytes.js";
 import type { Backend } from "../ipc";
 import type { AppConfig, FileEntry } from "../types";
 
@@ -61,6 +62,9 @@ export function mockBackend(): Backend {
       const m = await demo();
       return items.map((i) => m.ids[i.paths[0]] ?? "");
     },
+    async downloadFiles(_root, paths) {
+      for (const pct of [0, 1]) for (const h of listeners.get("download") ?? []) h({ path: paths[0], pct });
+    },
     async readText(root, rel) {
       const saved = get(`file:${root}:${rel}`);
       if (saved === null && rel === "cerno-data/project.json" && root === DEMO_ROOT) {
@@ -102,6 +106,7 @@ export function mockBackend(): Backend {
       const r = await fetch(`/demo/media/${id}/${file}`);
       return r.ok ? r.arrayBuffer() : null;
     },
+    mediaSource: (_root, id, file) => rangeSource(`/demo/media/${id}/${file}`),
     mediaUrl: (_root, id, file) => `/demo/media/${id}/${file}`,
     async watch() {},
     on(event, handler) {

@@ -56,9 +56,13 @@ export interface MediaMeta {
   timecode?: string;
   dropFrame?: boolean;
   hasAudio: boolean;
+  /** The sound on its own, for streaming long items (copies made since 0.1.1). */
+  audio?: string;
+  /** False when there's no scrub copy (items over 20 minutes). */
+  scrub?: boolean;
   /** Source codec as ffprobe names it ("prores", "h264"...). */
   codec?: string;
-  source: { name: string; size: number };
+  source: { name: string; size: number; path?: string };
   /** Which encoder made the proxy, and the app version. */
   encoder: string;
   app: string;

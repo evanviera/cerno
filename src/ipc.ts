@@ -1,3 +1,4 @@
+import { rangeSource, type ByteSource } from "./player/bytes.js";
 import type { AppConfig, FileEntry, MediaKind, ProxyProgress } from "./types";
 import { mockBackend } from "./lib/mockBackend.js";
 
@@ -9,7 +10,7 @@ export interface ProxyJob {
   fps?: [number, number];
 }
 
-export type BackendEvent = "folder-changed" | "proxy" | "menu" | "open-link";
+export type BackendEvent = "folder-changed" | "proxy" | "menu" | "open-link" | "download";
 
 /** Everything the UI needs from the native side. The browser build (dev and
  *  e2e tests) swaps in a mock that serves the demo project from public/demo/. */
@@ -24,6 +25,8 @@ export interface Backend {
   scan(root: string): Promise<FileEntry[]>;
   /** Content ids, one per item (a file, or a sequence's frames). Never reads online-only files: "" for those. */
   mediaIds(root: string, items: { paths: string[] }[]): Promise<string[]>;
+  /** Bring online-only files down to this computer (the person asked), reporting "download" events. */
+  downloadFiles(root: string, paths: string[]): Promise<void>;
   readText(root: string, rel: string): Promise<string | null>;
   /** Only cerno-data/project.json (when it doesn't exist yet) and cerno-data/AGENTS.md. */
   writeText(root: string, rel: string, text: string): Promise<void>;
@@ -37,6 +40,8 @@ export interface Backend {
   proxyMetas(root: string, ids: string[]): Promise<Record<string, string>>;
   /** A proxy file's bytes, or null if it isn't here (yet). */
   readMedia(root: string, id: string, file: string): Promise<ArrayBuffer | null>;
+  /** A proxy file read in pieces (review copies of long cuts are gigabytes). Null if it isn't there. */
+  mediaSource(root: string, id: string, file: string): Promise<ByteSource | null>;
   /** URL for an <img> of a proxy file (poster, strip, still). */
   mediaUrl(root: string, id: string, file: string): string;
   watch(root: string | null): Promise<void>;
@@ -68,7 +73,7 @@ function b64url(s: string): string {
 async function tauriBackend(): Promise<Backend> {
   const { invoke, convertFileSrc } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
-  const names: Record<BackendEvent, string> = { "folder-changed": "folder:changed", proxy: "proxy:progress", menu: "menu", "open-link": "open-link" };
+  const names: Record<BackendEvent, string> = { "folder-changed": "folder:changed", proxy: "proxy:progress", menu: "menu", "open-link": "open-link", download: "download:progress" };
   const url = (root: string, id: string, file: string) => convertFileSrc(`${b64url(root)}/${id}/${file}`, "cmedia");
   return {
     native: true,
@@ -78,6 +83,7 @@ async function tauriBackend(): Promise<Backend> {
     pickFolder: () => invoke("pick_folder"),
     scan: (root) => invoke("scan_folder", { root }),
     mediaIds: (root, items) => invoke("media_ids", { root, items: items.map((i) => i.paths) }),
+    downloadFiles: (root, paths) => invoke("download_files", { root, paths }),
     readText: (root, rel) => invoke("read_text", { root, rel }),
     writeText: (root, rel, text) => invoke("write_text", { root, rel, text }),
     appendLines: (root, rel, lines) => invoke("append_lines", { root, rel, lines }),
@@ -88,6 +94,7 @@ async function tauriBackend(): Promise<Backend> {
       const res = await fetch(url(root, id, file));
       return res.ok ? res.arrayBuffer() : null;
     },
+    mediaSource: (root, id, file) => rangeSource(url(root, id, file)),
     mediaUrl: url,
     watch: (root) => invoke("watch_folder", { root }),
     openOriginal: (root, path) => invoke("open_original", { root, path }),

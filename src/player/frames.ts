@@ -4,7 +4,8 @@ import type { VideoTrack } from "./demux";
 // playhead as ImageBitmaps. Work is done a GOP at a time (a keyframe and the
 // frames that depend on it), because after a flush the decoder needs a
 // keyframe again. Proxies use GOP 12, so any frame is at most 11 decodes
-// away; the scrub proxy is all-intra, so every frame is one decode.
+// away; the scrub proxy is all-intra, so every frame is one decode. A GOP's
+// bytes are read from the source when it's decoded.
 
 export interface FrameSourceOptions {
   /** Most decoded frames kept at once. */
@@ -40,13 +41,13 @@ export class FrameSource {
     private track: VideoTrack,
     options: FrameSourceOptions = {}
   ) {
-    this.count = track.decodeOrder.length;
+    this.count = track.count;
     this.width = track.width;
     this.height = track.height;
     this.maxFrames = options.maxFrames ?? 72;
     let current: Gop | null = null;
-    track.decodeOrder.forEach((f, d) => {
-      if (f.key || !current) {
+    track.keys.forEach((key, d) => {
+      if (key || !current) {
         current = { start: d, end: d + 1, frames: [] };
         this.gops.push(current);
       } else current.end = d + 1;
@@ -165,12 +166,23 @@ export class FrameSource {
 
   private async decodeGop(g: number) {
     const gop = this.gops[g];
+    const t = this.track;
+    // The GOP's frames sit together in the file (with a little sound between), so one read covers them.
+    let lo = Infinity;
+    let hi = 0;
+    for (let d = gop.start; d < gop.end; d += 1) {
+      lo = Math.min(lo, t.offsets[d]);
+      hi = Math.max(hi, t.offsets[d] + t.sizes[d]);
+    }
+    const bytes = await t.source.read(lo, hi - lo);
+    if (this.closed) return;
     if (!this.decoder || this.decoder.state === "closed") this.decoder = this.makeDecoder();
     const dec = this.decoder;
     const waits: Promise<void>[] = [];
     for (let d = gop.start; d < gop.end; d += 1) {
-      const p = this.track.decodeToPresent[d];
-      const f = this.track.decodeOrder[d];
+      const p = t.decodeToPresent[d];
+      const at = t.offsets[d] - lo;
+      const data = bytes.subarray(at, at + t.sizes[d]);
       if (!this.cache.has(p)) {
         waits.push(
           new Promise<void>((resolve) => {
@@ -190,7 +202,7 @@ export class FrameSource {
         );
       }
       // timestamp carries the presentation index, so output frames name themselves
-      dec.decode(new EncodedVideoChunk({ type: d === gop.start ? "key" : "delta", timestamp: p, data: f.data }));
+      dec.decode(new EncodedVideoChunk({ type: d === gop.start ? "key" : "delta", timestamp: p, data }));
     }
     await dec.flush();
     // Anything the decoder didn't hand back (shouldn't happen) must not hang the queue.

@@ -2,6 +2,7 @@ import type { FileEntry, MediaItem, MediaKind, Shot } from "../types";
 
 // Turns the files in a review folder into shots and versions, by name:
 //   sh010_anim_v003.mov, sh010 anim v3.mp4, sh010_anim.v003.mov  -> shot "sh010_anim", version 3
+//   Cut_2026-12-14_v69_reel2.mp4, Cut_2026-12-15_v70_full.mp4      -> shot "Cut", versions 69 and 70
 //   sh010/comp.0001.png ... comp.0120.png                         -> one sequence
 // A file with no version in its name is v1 of its own shot. Pure, so the
 // browser build and the tests share it.
@@ -28,19 +29,25 @@ function splitPath(path: string): { dir: string; name: string } {
 }
 
 const VERSION = /(?:^|[\s._-])v(?:er(?:sion)?)?[\s._-]?(\d{1,4})(?=$|[\s._-])/i;
+/** Dates in names (2026-12-15, 2026_12_15, 20261215, 261215): they change between versions, so they're not part of the shot. */
+const DATE = /(?:^|[\s._-])(?:(?:19|20)\d{2}[-_.]?(?:0[1-9]|1[0-2])[-_.]?(?:0[1-9]|[12]\d|3[01])|\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(?=$|[\s._-])/g;
 
-/** "sh010_anim_v003" -> { base: "sh010_anim", version: 3, digits: 3 } */
+const tidy = (s: string) => s.replace(/[\s._-]{2,}/g, (x) => x[0]).replace(/^[\s._-]+|[\s._-]+$/g, "");
+
+/**
+ * "sh010_anim_v003" -> { base: "sh010_anim", version: 3, digits: 3 }.
+ * The first version in the name counts, and everything after it is a note
+ * about that version: "Master_2026-12-15_v70_Reel_01_v09_h264" is version 70
+ * of "Master" (its date dropped). With nothing before the version, the rest
+ * of the name is the shot.
+ */
 export function parseVersion(stem: string): { base: string; version: number | null; digits: number } {
-  let best: RegExpExecArray | null = null;
-  const re = new RegExp(VERSION.source, "gi");
-  for (let m = re.exec(stem); m; m = re.exec(stem)) {
-    best = m;
-    re.lastIndex = m.index + 1;
-  }
-  if (!best) return { base: stem.trim(), version: null, digits: 0 };
-  const start = best.index + (/^[\s._-]/.test(best[0]) ? 1 : 0);
-  const base = (stem.slice(0, start) + stem.slice(best.index + best[0].length)).replace(/[\s._-]+$/, "").replace(/^[\s._-]+/, "").replace(/[\s._-]{2,}/g, (s) => s[0]);
-  return { base: base || stem, version: Number(best[1]), digits: best[1].length };
+  const m = VERSION.exec(stem);
+  if (!m) return { base: stem.trim(), version: null, digits: 0 };
+  const start = m.index + (/^[\s._-]/.test(m[0]) ? 1 : 0);
+  const before = tidy(stem.slice(0, start).replace(DATE, " "));
+  const base = before || tidy(stem.slice(m.index + m[0].length).replace(DATE, " "));
+  return { base: base || stem, version: Number(m[1]), digits: m[1].length };
 }
 
 /** "comp.0042.png" -> { prefix: "comp.", frame: 42, pad: 4, ext: "png" } */
@@ -134,7 +141,7 @@ export function buildShots(files: FileEntry[], ids: Record<string, string> = {})
       name: d.name,
       shot: key,
       version: version ?? 1,
-      label: version === null ? "v1" : `v${String(version).padStart(Math.max(digits, 3), "0")}`,
+      label: version === null ? "v1" : `v${String(version).padStart(digits, "0")}`,
       size: d.size,
       mtime: d.mtime,
       local: d.local

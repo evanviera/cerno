@@ -92,7 +92,49 @@ async fn scan_folder(state: State<'_, AppState>, root: String) -> Result<Vec<sca
 #[tauri::command]
 async fn media_ids(state: State<'_, AppState>, root: String, items: Vec<Vec<String>>) -> Result<Vec<String>, String> {
     let root = state.root(&root)?;
-    blocking(move || items.iter().map(|paths| ids::media_id(&root, paths)).collect()).await
+    blocking(move || {
+        let mut copies = None;
+        items
+            .iter()
+            .map(|paths| {
+                let id = ids::media_id(&root, paths);
+                if !id.is_empty() || paths.len() != 1 {
+                    return id;
+                }
+                // Online only here: a teammate may have prepared it already.
+                let Some(meta) = store::safe_join(&root, &paths[0]).ok().and_then(|f| std::fs::metadata(f).ok()) else { return id };
+                if !scan::online_only(&meta) {
+                    return id;
+                }
+                ids::from_copies(copies.get_or_insert_with(|| ids::copies_index(&root)), &paths[0], meta.len())
+            })
+            .collect()
+    })
+    .await
+}
+
+#[derive(serde::Serialize, Clone)]
+struct DownloadProgress {
+    path: String,
+    pct: f64,
+}
+
+/// Download online-only files the person asked for, so they can be prepared here.
+#[tauri::command]
+async fn download_files(app: AppHandle, state: State<'_, AppState>, root: String, paths: Vec<String>) -> Result<(), String> {
+    let root = state.root(&root)?;
+    let key = paths.first().cloned().unwrap_or_default();
+    blocking(move || {
+        let mut last = -1.0f64;
+        store::download(&root, &paths, |done, total| {
+            let pct = if total == 0 { 1.0 } else { done as f64 / total as f64 };
+            if pct - last >= 0.005 || done == total {
+                last = pct;
+                let _ = app.emit("download:progress", DownloadProgress { path: key.clone(), pct });
+            }
+        })
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -279,20 +321,72 @@ pub fn parse_media_path(path: &str) -> Option<(PathBuf, String, String)> {
 }
 
 fn media_response(status: u16, mime: &str, body: Vec<u8>) -> tauri::http::Response<Vec<u8>> {
-    tauri::http::Response::builder().status(status).header("Content-Type", mime).header("Access-Control-Allow-Origin", "*").header("Cache-Control", "no-store").body(body).unwrap()
+    media_builder(status, mime).body(body).unwrap()
 }
 
-fn serve_media(state: &AppState, path: &str) -> tauri::http::Response<Vec<u8>> {
+fn media_builder(status: u16, mime: &str) -> tauri::http::response::Builder {
+    tauri::http::Response::builder()
+        .status(status)
+        .header("Content-Type", mime)
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Access-Control-Allow-Headers", "Range")
+        .header("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges")
+        .header("Accept-Ranges", "bytes")
+        .header("Cache-Control", "no-store")
+}
+
+/// The most one answer carries. Review copies of long cuts run to gigabytes, so
+/// the player reads them a piece at a time and media elements get them in pieces.
+const MAX_PIECE: u64 = 64 * 1024 * 1024;
+
+/// `bytes=a-b`, `bytes=a-` or `bytes=-n` against a file of `len` bytes: the inclusive range to send.
+pub fn parse_range(header: &str, len: u64) -> Option<(u64, u64)> {
+    let spec = header.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
+    let (a, b) = spec.split_once('-')?;
+    let (start, end) = match (a.trim(), b.trim()) {
+        ("", n) => {
+            let n: u64 = n.parse().ok()?;
+            (len.saturating_sub(n), len.checked_sub(1)?)
+        }
+        (a, "") => (a.parse().ok()?, len.checked_sub(1)?),
+        (a, b) => (a.parse().ok()?, b.parse::<u64>().ok()?.min(len.checked_sub(1)?)),
+    };
+    (start <= end && end < len).then_some((start, end.min(start + MAX_PIECE - 1)))
+}
+
+fn serve_media(state: &AppState, path: &str, range: Option<&str>) -> tauri::http::Response<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
     let Some((root, id, file)) = parse_media_path(path) else { return media_response(400, "text/plain", vec![]) };
     if !state.roots.lock().unwrap().contains(&root) {
         return media_response(403, "text/plain", vec![]);
     }
     let Some(full) = store::media_file(&root, &id, &file) else { return media_response(404, "text/plain", vec![]) };
-    let mime = if file.ends_with(".mp4") { "video/mp4" } else if file.ends_with(".json") { "application/json" } else { "image/jpeg" };
-    match std::fs::read(full) {
-        Ok(bytes) => media_response(200, mime, bytes),
-        Err(_) => media_response(404, "text/plain", vec![]),
+    let mime = if file.ends_with(".mp4") {
+        "video/mp4"
+    } else if file.ends_with(".m4a") {
+        "audio/mp4"
+    } else if file.ends_with(".json") {
+        "application/json"
+    } else {
+        "image/jpeg"
+    };
+    let Ok(mut f) = std::fs::File::open(&full) else { return media_response(404, "text/plain", vec![]) };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let Some(range) = range else {
+        let mut body = Vec::new();
+        return match f.read_to_end(&mut body) {
+            Ok(_) => media_response(200, mime, body),
+            Err(_) => media_response(404, "text/plain", vec![]),
+        };
+    };
+    let Some((start, end)) = parse_range(range, len) else {
+        return media_builder(416, mime).header("Content-Range", format!("bytes */{len}")).body(vec![]).unwrap();
+    };
+    let mut body = vec![0u8; (end - start + 1) as usize];
+    if f.seek(SeekFrom::Start(start)).and_then(|_| f.read_exact(&mut body)).is_err() {
+        return media_response(500, "text/plain", vec![]);
     }
+    media_builder(206, mime).header("Content-Range", format!("bytes {start}-{end}/{len}")).body(body).unwrap()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -339,7 +433,12 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("cmedia", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let path = request.uri().path().to_string();
-            std::thread::spawn(move || responder.respond(serve_media(&app.state::<AppState>(), &path)));
+            let range = request.headers().get("range").and_then(|v| v.to_str().ok()).map(str::to_string);
+            if request.method() == tauri::http::Method::OPTIONS {
+                responder.respond(media_response(204, "text/plain", vec![]));
+                return;
+            }
+            std::thread::spawn(move || responder.respond(serve_media(&app.state::<AppState>(), &path, range.as_deref())));
         })
         .menu(menu::build)
         .on_menu_event(|app, event| menu::forward(app, event.id().as_ref()))
@@ -350,6 +449,7 @@ pub fn run() {
             pick_folder,
             scan_folder,
             media_ids,
+            download_files,
             read_text,
             write_text,
             append_lines,

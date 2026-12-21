@@ -6,7 +6,7 @@ import type { CernoEvent } from "./events";
 import type { Account } from "./account";
 import { signText } from "./account.js";
 import { publicKey, verifyEvent } from "./events.js";
-import { contentKey, openFile, openText, sealFile, sealText } from "./seal.js";
+import { contentKey, openFile, openStream, openText, sealFile, sealText } from "./seal.js";
 
 // Client links. The app uploads only sealed review proxies to the review
 // service (a Worker with an R2 bucket); the key is in the link's #fragment.
@@ -137,8 +137,42 @@ export async function fetchSealed(service: string, id: string, name: string, onP
   return out;
 }
 
+/** Download and open a sealed file at once, so only the plain copy is held (review copies run to gigabytes). */
 export async function fetchOpen(service: string, id: string, key: Uint8Array, name: string, onProgress?: (p: number) => void): Promise<Uint8Array> {
-  return openFile(await fetchSealed(service, id, name, onProgress), key, name);
+  const res = await fetch(`${service.replace(/\/$/, "")}/api/shares/${id}/files/${encodeURIComponent(name)}`);
+  if (!res.ok || !res.body) throw new Error(res.status === 410 ? "This link has expired." : "Couldn't download this version.");
+  const total = Number(res.headers.get("content-length") ?? 0);
+  const reader = res.body.getReader();
+  let got = 0;
+  return openStream(
+    async () => {
+      const { done, value } = await reader.read();
+      if (done) return null;
+      got += value.length;
+      if (total) onProgress?.(got / total);
+      return value;
+    },
+    key,
+    name
+  );
+}
+
+/** Upload a file that arrives in pieces of PART_BYTES (the last may be shorter). */
+export async function uploadParts(service: string, id: string, token: string, name: string, pieces: AsyncIterable<Uint8Array>, onPart?: (bytes: number) => void): Promise<void> {
+  let part = 0;
+  for await (const body of pieces) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await call(service, `/api/shares/${id}/files/${encodeURIComponent(name)}?part=${part}`, { method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" }, body: body.slice() as BodyInit });
+        break;
+      } catch (e) {
+        if (attempt >= 2 || !(e instanceof Error) || !e.message.startsWith("Couldn't reach")) throw e;
+        await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+      }
+    }
+    part += 1;
+    onPart?.(body.length);
+  }
 }
 
 export async function readManifest(service: string, id: string, linkKey: string, password = ""): Promise<ShareManifest> {

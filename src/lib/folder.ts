@@ -6,7 +6,7 @@ import { bytesToHex, randomBytes } from "@noble/hashes/utils.js";
 // written once by the first computer and then only read.
 
 export const DATA_DIR = "cerno-data";
-export const FORMAT_VERSION = 1;
+export const FORMAT_VERSION = 2;
 
 export const paths = {
   project: `${DATA_DIR}/project.json`,
@@ -59,9 +59,11 @@ never modified. Format version ${FORMAT_VERSION}.
 - \`media/<id>/\`: review proxies made by the computer that added the file.
   \`<id>\` is a content id: 16 hex chars of xxh3 over the file size, the first MiB and the last MiB
   (sequences: over the frame count and the first and last frames). Renamed or moved files keep it.
-  - \`meta.json\`: { format, id, kind, frames, fps: [num, den], width, height, timecode?, hasAudio, codec, source, encoder, app, madeAt }
+  - \`meta.json\`: { format, id, kind, frames, fps: [num, den], width, height, timecode?, hasAudio, audio?, scrub?, codec,
+    source: { name, size, path }, encoder, app, madeAt }
   - \`review.mp4\`: H.264, up to 1920 px wide, source frame rate, GOP 12, no B-frames, AAC audio.
-  - \`scrub.mp4\`: 640 px wide, every frame a keyframe, no audio.
+  - \`scrub.mp4\`: 640 px wide, every frame a keyframe, no audio. None for items over 20 minutes (\`scrub: false\`).
+  - \`audio.m4a\`: the sound on its own (\`audio: "audio.m4a"\`), for streaming long items.
   - \`poster.jpg\`, \`strip.jpg\` (20 frames side by side), \`still.jpg\` for stills.
   - \`claim-<device>.json\`: { device, name, at } while a computer is making the proxy (stale after 3 minutes).
 - \`notes/<device>.jsonl\`: one computer's events, one JSON object per line, append only.

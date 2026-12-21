@@ -3,6 +3,7 @@
 //! MiB (a sequence: over the frame count and its first and last frames). Reads
 //! at most 2 MiB per file, and never an online-only file.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -46,4 +47,38 @@ pub fn media_id(root: &Path, paths: &[String]) -> String {
         feed_file(&mut h, &files[0]).and_then(|_| feed_file(&mut h, files.last().unwrap()))
     };
     ok.map(|_| format!("{:016x}", h.digest())).unwrap_or_default()
+}
+
+/// Prepared items by where their source was and its size, from each
+/// `media/<id>/meta.json`. A file that's online only here can't be read for its
+/// id, but a teammate who has it may already have made its review copies.
+pub fn copies_index(root: &Path) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let Ok(dirs) = std::fs::read_dir(root.join(crate::store::DATA).join("media")) else { return out };
+    for d in dirs.flatten() {
+        let id = d.file_name().to_string_lossy().into_owned();
+        if !crate::store::is_hex(&id, 16) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(d.path().join("meta.json")) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        if v["id"].as_str() != Some(id.as_str()) {
+            continue;
+        }
+        let size = v["source"]["size"].as_u64().unwrap_or(0);
+        if let Some(path) = v["source"]["path"].as_str() {
+            out.insert(format!("{size}|{path}"), id.clone());
+        }
+        if let Some(name) = v["source"]["name"].as_str() {
+            out.entry(format!("{size}|*/{name}")).or_insert(id);
+        }
+    }
+    out
+}
+
+/// The id of copies made from a file at `path` with `size` bytes, if any: by
+/// path, or else by name (the file was moved since).
+pub fn from_copies(index: &HashMap<String, String>, path: &str, size: u64) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    index.get(&format!("{size}|{path}")).or_else(|| index.get(&format!("{size}|*/{name}"))).cloned().unwrap_or_default()
 }
