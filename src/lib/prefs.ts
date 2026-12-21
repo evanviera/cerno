@@ -28,6 +28,20 @@ export interface Prefs {
   muted: boolean;
   /** Shot list: newest activity first, or by name. */
   sort: "name" | "recent";
+  /** Guides over the frame: a matte at this shape (2.39 for 2.39:1), or none. */
+  matte: number | null;
+  /** How dark the matte bars are, 0–1. */
+  matteOpacity: number;
+  /** Rule of thirds, title/action safe, and a center cross. */
+  guideThirds: boolean;
+  guideSafe: boolean;
+  guideCenter: boolean;
+  /** Playing on past the end of an item goes on to the next one in the list. */
+  playAll: boolean;
+  /** The sound's waveform under the timeline. */
+  waveform: boolean;
+  /** A system notification when a note @mentions you. */
+  notifyMentions: boolean;
 }
 
 const DEFAULTS: Prefs = {
@@ -43,8 +57,19 @@ const DEFAULTS: Prefs = {
   penColor: "#ff5a4f",
   penWidth: 0.006,
   muted: false,
-  sort: "name"
+  sort: "name",
+  matte: null,
+  matteOpacity: 0.85,
+  guideThirds: false,
+  guideSafe: false,
+  guideCenter: false,
+  playAll: false,
+  waveform: true,
+  notifyMentions: true
 };
+
+/** Panel widths: default, narrowest, widest. */
+export const PANEL = { list: { def: DEFAULTS.listWidth, min: 180, max: 520 }, notes: { def: DEFAULTS.notesWidth, min: 260, max: 640 } } as const;
 
 const KEY = "cerno:prefs";
 

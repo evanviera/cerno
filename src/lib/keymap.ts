@@ -34,6 +34,15 @@ export type Command =
   | "toggleNotes"
   | "toggleList"
   | "undoStroke"
+  | "zoomIn"
+  | "zoomOut"
+  | "zoomFit"
+  | "zoomActual"
+  | "fullScreen"
+  | "leave"
+  | "jump"
+  | "guides"
+  | "playAll"
   | "help";
 
 export interface CommandInfo {
@@ -53,6 +62,7 @@ export const COMMANDS: CommandInfo[] = [
   { id: "speed2", label: "Double speed", keys: ["3"], group: "Playback" },
   { id: "mute", label: "Mute", keys: ["M"], group: "Playback" },
   { id: "toggleLoop", label: "Loop on / off", keys: ["Shift+L"], group: "Playback" },
+  { id: "playAll", label: "Play the list through, one after another", keys: ["Shift+P"], group: "Playback" },
   { id: "prevFrame", label: "Back one frame", keys: ["ArrowLeft", ","], group: "Move" },
   { id: "nextFrame", label: "Ahead one frame", keys: ["ArrowRight", "."], group: "Move" },
   { id: "back10", label: "Back ten frames", keys: ["Shift+ArrowLeft"], group: "Move" },
@@ -62,6 +72,7 @@ export const COMMANDS: CommandInfo[] = [
   { id: "markIn", label: "Loop from here", keys: ["I"], group: "Move" },
   { id: "markOut", label: "Loop to here", keys: ["O"], group: "Move" },
   { id: "clearLoop", label: "Clear loop range", keys: ["Alt+X"], group: "Move" },
+  { id: "jump", label: "Go to a frame or timecode", keys: ["G"], group: "Move" },
   { id: "prevNote", label: "Previous note", keys: ["Shift+ArrowUp"], group: "Move" },
   { id: "nextNote", label: "Next note", keys: ["Shift+ArrowDown"], group: "Move" },
   { id: "prevVersion", label: "Previous version", keys: ["["], group: "Review" },
@@ -73,6 +84,13 @@ export const COMMANDS: CommandInfo[] = [
   { id: "undoStroke", label: "Undo last stroke", keys: ["Mod+Z"], group: "Review" },
   { id: "approve", label: "Approve this version", keys: ["Shift+A"], group: "Review" },
   { id: "compare", label: "Compare versions", keys: ["C"], group: "View" },
+  { id: "zoomIn", label: "Zoom in", keys: ["="], group: "View" },
+  { id: "zoomOut", label: "Zoom out", keys: ["-"], group: "View" },
+  { id: "zoomFit", label: "Fit the frame to the window", keys: ["Z"], group: "View" },
+  { id: "zoomActual", label: "Actual size (100%)", keys: ["Shift+Z"], group: "View" },
+  { id: "guides", label: "Guides on / off", keys: ["Shift+G"], group: "View" },
+  { id: "fullScreen", label: "Full screen", keys: ["F"], group: "View" },
+  { id: "leave", label: "Leave full screen", keys: ["Escape"], group: "View" },
   { id: "toggleList", label: "Show or hide shots", keys: ["Mod+1"], group: "View" },
   { id: "toggleNotes", label: "Show or hide notes", keys: ["Mod+2"], group: "View" },
   { id: "help", label: "Keyboard shortcuts", keys: ["?"], group: "View" }

@@ -1,17 +1,17 @@
 import { rangeSource, type ByteSource } from "./player/bytes.js";
-import type { AppConfig, FileEntry, MediaKind, ProxyProgress } from "./types";
+import type { AppConfig, FileEntry, MediaCheck, MediaKind, ProxyProgress, QueuedJob } from "./types";
 import { mockBackend } from "./lib/mockBackend.js";
 
 export interface ProxyJob {
   id: string;
-  /** "scrub": add a scrub copy to copies made without one (from the review copy). */
-  kind: MediaKind | "scrub";
+  /** "scrub": add a scrub copy to copies made without one (from the review copy). "wave": add a waveform. */
+  kind: MediaKind | "scrub" | "wave";
   paths: string[];
   /** Frame rate for an image sequence (asked once; movies carry their own). */
   fps?: [number, number];
 }
 
-export type BackendEvent = "folder-changed" | "proxy" | "menu" | "open-link" | "download";
+export type BackendEvent = "folder-changed" | "proxy" | "queue" | "menu" | "open-link" | "download";
 
 /** Everything the UI needs from the native side. The browser build (dev and
  *  e2e tests) swaps in a mock that serves the demo project from public/demo/. */
@@ -37,6 +37,12 @@ export interface Backend {
   readNotes(root: string): Promise<{ path: string; text: string }[]>;
   /** Make proxies for these, in the background; "proxy" events report progress. */
   makeProxies(root: string, jobs: ProxyJob[], name: string): Promise<void>;
+  /** Move an item to the front of the line for review copies. False if it isn't in line. */
+  prioritize(root: string, id: string): Promise<boolean>;
+  /** The line for review copies, first first ("queue" events report changes). */
+  proxyQueue(): Promise<QueuedJob[]>;
+  /** Which of these local movies have a picture. Reads only their headers; never online-only files. */
+  checkMedia(root: string, items: { id: string; path: string }[]): Promise<MediaCheck[]>;
   /** Which of these ids have proxies (meta.json present), and their meta text. */
   proxyMetas(root: string, ids: string[]): Promise<Record<string, string>>;
   /** A proxy file's bytes, or null if it isn't here (yet). */
@@ -59,8 +65,14 @@ export interface Backend {
   /** Leave a note for another Forme app (docs/forme-pairing.md). */
   leaveNote(app: string, text: string): Promise<void>;
   openLink(url: string): Promise<void>;
+  /** The window full screen, or not. */
+  fullscreen(on: boolean): Promise<void>;
+  /** Told when the window goes in or out of full screen (also by the system's own controls). */
+  onFullscreen(handler: (on: boolean) => void): () => void;
   /** The cerno:// link the app was started with, once. */
   takeLink(): Promise<string | null>;
+  /** A system notification (someone @mentioned you). Asks for permission the first time. */
+  notify(title: string, body: string): Promise<void>;
 }
 
 export type { ProxyProgress };
@@ -74,8 +86,9 @@ function b64url(s: string): string {
 async function tauriBackend(): Promise<Backend> {
   const { invoke, convertFileSrc } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
-  const names: Record<BackendEvent, string> = { "folder-changed": "folder:changed", proxy: "proxy:progress", menu: "menu", "open-link": "open-link", download: "download:progress" };
+  const names: Record<BackendEvent, string> = { "folder-changed": "folder:changed", proxy: "proxy:progress", queue: "proxy:queue", menu: "menu", "open-link": "open-link", download: "download:progress" };
   const url = (root: string, id: string, file: string) => convertFileSrc(`${b64url(root)}/${id}/${file}`, "cmedia");
+  let notifyReady: Promise<boolean> | null = null;
   return {
     native: true,
     deviceSecret: () => invoke("device_secret"),
@@ -90,6 +103,9 @@ async function tauriBackend(): Promise<Backend> {
     appendLines: (root, rel, lines) => invoke("append_lines", { root, rel, lines }),
     readNotes: (root) => invoke("read_notes", { root }),
     makeProxies: (root, jobs, name) => invoke("make_proxies", { root, jobs, name }),
+    prioritize: (root, id) => invoke("prioritize_proxy", { root, id }),
+    proxyQueue: () => invoke("proxy_queue"),
+    checkMedia: (root, items) => invoke("check_media", { root, items }),
     proxyMetas: (root, ids) => invoke("proxy_metas", { root, ids }),
     async readMedia(root, id, file) {
       const res = await fetch(url(root, id, file));
@@ -105,6 +121,29 @@ async function tauriBackend(): Promise<Backend> {
     writePairingCard: (text) => invoke("write_pairing_card", { text }),
     leaveNote: (app, text) => invoke("leave_note", { app, text }),
     openLink: (link) => invoke("open_link", { url: link }),
+    async notify(title, body) {
+      const n = await import("@tauri-apps/plugin-notification");
+      notifyReady ??= (async () => (await n.isPermissionGranted()) || (await n.requestPermission()) === "granted")();
+      if (await notifyReady) n.sendNotification({ title, body });
+    },
+    async fullscreen(on) {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().setFullscreen(on);
+    },
+    onFullscreen(handler) {
+      let stop: (() => void) | null = null;
+      let dead = false;
+      void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
+        const w = getCurrentWindow();
+        const u = await w.onResized(() => void w.isFullscreen().then(handler, () => {}));
+        if (dead) u();
+        else stop = u;
+      });
+      return () => {
+        dead = true;
+        stop?.();
+      };
+    },
     takeLink: () => invoke("take_link"),
     on(event, handler) {
       let stop: (() => void) | null = null;

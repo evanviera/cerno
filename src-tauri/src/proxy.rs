@@ -10,12 +10,11 @@ use crate::ffmpeg::{self, Tools};
 use crate::store::{self, DATA};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 
@@ -49,11 +48,32 @@ pub(crate) struct Work {
     pub name: String,
 }
 
-pub struct Maker {
-    tx: Mutex<Sender<Work>>,
-    queued: Arc<Mutex<HashSet<String>>>,
+/// One job in line, as the UI sees it ("proxy:queue" events): first in line first.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Queued {
+    pub id: String,
+    pub kind: String,
 }
 
+#[derive(Default)]
+struct Line {
+    jobs: VecDeque<Work>,
+    keys: HashSet<String>,
+}
+
+impl Line {
+    fn order(&self) -> Vec<Queued> {
+        self.jobs.iter().map(|w| Queued { id: w.job.id.clone(), kind: w.job.kind.clone() }).collect()
+    }
+}
+
+/// Review copies are made one at a time, in line. New items go ahead of
+/// scrub-copy upgrades (those items already play), and the item the person
+/// is looking at can jump to the front.
+pub struct Maker {
+    line: Arc<(Mutex<Line>, Condvar)>,
+    app: AppHandle,
+}
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
@@ -78,46 +98,108 @@ pub fn claimed_by(dir: &Path, own: &str, now: u64) -> Option<String> {
     None
 }
 
+/// One job per item, plus one per kind of upgrade (a scrub copy and a waveform can both be in line).
+fn key(root: &Path, job: &Job) -> String {
+    if is_upgrade(&job.kind) {
+        format!("{}|{}|{}", root.display(), job.id, job.kind)
+    } else {
+        format!("{}|{}", root.display(), job.id)
+    }
+}
+
+/// Jobs that add to copies that already play: a scrub copy, a waveform.
+pub fn is_upgrade(kind: &str) -> bool {
+    kind == "scrub" || kind == "wave"
+}
+
+/// Where a new job goes: upgrades wait at the back; anything else goes
+/// ahead of them.
+pub fn slot(kinds: &[&str], kind: &str) -> usize {
+    if is_upgrade(kind) {
+        return kinds.len();
+    }
+    kinds.iter().position(|k| is_upgrade(k)).unwrap_or(kinds.len())
+}
+
 impl Maker {
     pub fn start(app: AppHandle, device: String) -> Maker {
-        let (tx, rx) = mpsc::channel::<Work>();
-        let queued = Arc::new(Mutex::new(HashSet::new()));
-        let q = queued.clone();
-        std::thread::spawn(move || {
-            while let Ok(w) = rx.recv() {
-                let key = format!("{}|{}", w.root.display(), w.job.id);
-                let id = w.job.id.clone();
-                let send = |p: Progress| {
-                    let _ = app.emit("proxy:progress", p);
-                };
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(&w, &device, &send)));
-                match result {
-                    Ok(Ok(true)) => send(Progress { id, state: "ready", ..Default::default() }),
-                    Ok(Ok(false)) => {}
-                    Ok(Err(e)) if e == ffmpeg::NO_PICTURE => send(Progress { id, state: "not-media", ..Default::default() }),
-                    Ok(Err(e)) => send(Progress { id, state: "failed", error: Some(e), ..Default::default() }),
-                    Err(_) => send(Progress { id, state: "failed", error: Some("Something went wrong making the review copy.".into()), ..Default::default() }),
+        let line: Arc<(Mutex<Line>, Condvar)> = Arc::default();
+        let (l, a) = (line.clone(), app.clone());
+        std::thread::spawn(move || loop {
+            let w = {
+                let (lock, cv) = &*l;
+                let mut q = lock.lock().unwrap();
+                while q.jobs.is_empty() {
+                    q = cv.wait(q).unwrap();
                 }
-                q.lock().unwrap().remove(&key);
+                let w = q.jobs.pop_front().unwrap();
+                let _ = a.emit("proxy:queue", q.order());
+                w
+            };
+            let id = w.job.id.clone();
+            let send = |p: Progress| {
+                let _ = a.emit("proxy:progress", p);
+            };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(&w, &device, &send)));
+            // An upgrade (a scrub copy, a waveform) that fails leaves the item as it was: it still plays.
+            let result = match result {
+                Ok(Err(e)) if is_upgrade(&w.job.kind) => {
+                    eprintln!("cerno: {} for {} didn't work: {e}", w.job.kind, id);
+                    Ok(Ok(false))
+                }
+                Err(_) if is_upgrade(&w.job.kind) => Ok(Ok(false)),
+                other => other,
+            };
+            match result {
+                Ok(Ok(true)) => send(Progress { id, state: "ready", ..Default::default() }),
+                Ok(Ok(false)) => {}
+                Ok(Err(e)) if e == ffmpeg::NO_PICTURE => send(Progress { id, state: "not-media", ..Default::default() }),
+                Ok(Err(e)) => send(Progress { id, state: "failed", error: Some(e), ..Default::default() }),
+                Err(_) => send(Progress { id, state: "failed", error: Some("Something went wrong making the review copy.".into()), ..Default::default() }),
             }
+            l.0.lock().unwrap().keys.remove(&key(&w.root, &w.job));
         });
-        Maker { tx: Mutex::new(tx), queued }
+        Maker { line, app }
     }
 
     pub fn add(&self, root: &Path, jobs: Vec<Job>, name: &str) -> Vec<Progress> {
         let mut out = Vec::new();
+        let (lock, cv) = &*self.line;
+        let mut q = lock.lock().unwrap();
         for job in jobs {
             if !store::is_hex(&job.id, 16) || job.paths.is_empty() {
                 continue;
             }
-            let key = format!("{}|{}", root.display(), job.id);
-            if !self.queued.lock().unwrap().insert(key) {
+            if !q.keys.insert(key(root, &job)) {
                 continue;
             }
-            out.push(Progress { id: job.id.clone(), state: "waiting", ..Default::default() });
-            let _ = self.tx.lock().unwrap().send(Work { root: root.to_path_buf(), job, name: name.to_string() });
+            if !is_upgrade(&job.kind) {
+                out.push(Progress { id: job.id.clone(), state: "waiting", ..Default::default() });
+            }
+            let kinds: Vec<&str> = q.jobs.iter().map(|w| w.job.kind.as_str()).collect();
+            let at = slot(&kinds, &job.kind);
+            q.jobs.insert(at, Work { root: root.to_path_buf(), job, name: name.to_string() });
         }
+        let _ = self.app.emit("proxy:queue", q.order());
+        cv.notify_one();
         out
+    }
+
+    /// Move this item to the front of the line (the person is looking at it).
+    pub fn prioritize(&self, root: &Path, id: &str) -> bool {
+        let mut q = self.line.0.lock().unwrap();
+        let Some(at) = q.jobs.iter().position(|w| w.root == root && w.job.id == id) else { return false };
+        if at > 0 {
+            let w = q.jobs.remove(at).unwrap();
+            q.jobs.push_front(w);
+            let _ = self.app.emit("proxy:queue", q.order());
+        }
+        true
+    }
+
+    /// The line as it stands (for a window that opened after jobs were added).
+    pub fn order(&self) -> Vec<Queued> {
+        self.line.0.lock().unwrap().order()
     }
 }
 
@@ -173,6 +255,13 @@ pub(crate) fn make(w: &Work, device: &str, send: &dyn Fn(Progress)) -> Result<bo
         // In the background, on an item that already plays: a failure only means it scrubs from the review copy.
         return Ok(add_scrub(w, device).unwrap_or_else(|e| {
             eprintln!("scrub copy for {id}: {e}");
+            false
+        }));
+    }
+    if w.job.kind == "wave" {
+        // Likewise: without it, the timeline just has no waveform.
+        return Ok(add_wave(w, device).unwrap_or_else(|e| {
+            eprintln!("waveform for {id}: {e}");
             false
         }));
     }
@@ -386,6 +475,10 @@ fn make_movie(t: &Tools, w: &Work, sources: &[PathBuf], dir: &Path, id: &str, se
     let mut meta = json!({ "frames": frames, "fps": [probe.fps.0, probe.fps.1], "width": review.width, "height": review.height, "hasAudio": probe.has_audio, "codec": probe.codec });
     if probe.has_audio {
         meta["audio"] = json!("audio.m4a");
+        // The waveform under the timeline; the copy plays without one.
+        if write_wave(t, &dir.join("audio.m4a"), dir, seconds(frames as f64)).is_ok() {
+            meta["wave"] = json!(true);
+        }
     }
     if let Some(tc) = probe.timecode {
         meta["dropFrame"] = json!(tc.contains(';'));
@@ -437,6 +530,39 @@ fn add_scrub(w: &Work, device: &str) -> Result<bool, String> {
     if let Some(m) = meta.as_object_mut() {
         m.remove("scrub");
     }
+    store::write_atomic(&dir.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap().as_bytes())?;
+    Ok(true)
+}
+
+fn write_wave(t: &Tools, sound: &Path, dir: &Path, seconds: f64) -> Result<(), String> {
+    let peaks = ffmpeg::wave(t, sound, ffmpeg::wave_buckets(seconds))?;
+    store::write_atomic(&dir.join("wave.bin"), &peaks)
+}
+
+/// A waveform for an item whose copies were made before Cerno drew them
+/// (0.1.x), from its own sound, by a computer that has it on disk.
+fn add_wave(w: &Work, device: &str) -> Result<bool, String> {
+    let dir = dir_of(&w.root, &w.job.id);
+    let Ok(text) = fs::read_to_string(dir.join("meta.json")) else { return Ok(false) };
+    let meta: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if meta["hasAudio"] != json!(true) || meta["wave"] == json!(true) {
+        return Ok(true);
+    }
+    let own = format!("claim-{}.json", &device[..16]);
+    if claimed_by(&dir, &own, now_ms()).is_some() {
+        return Ok(false);
+    }
+    let sound = ["audio.m4a", "review.mp4"].iter().map(|n| dir.join(n)).find(|p| fs::metadata(p).map(|m| !crate::scan::online_only(&m)).unwrap_or(false));
+    let Some(sound) = sound else { return Ok(false) };
+    let t = ffmpeg::tools()?;
+    let _claim = Claim::take(&dir, &own, device, &w.name)?;
+    let frames = meta["frames"].as_f64().unwrap_or(0.0);
+    let (n, d) = (meta["fps"][0].as_f64().unwrap_or(24.0), meta["fps"][1].as_f64().unwrap_or(1.0));
+    let seconds = if n > 0.0 && d > 0.0 { frames * d / n } else { frames / 24.0 };
+    write_wave(t, &sound, &dir, seconds)?;
+    // meta.json as it is now (only the computer holding a claim changes it).
+    let mut meta: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.join("meta.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    meta["wave"] = json!(true);
     store::write_atomic(&dir.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap().as_bytes())?;
     Ok(true)
 }

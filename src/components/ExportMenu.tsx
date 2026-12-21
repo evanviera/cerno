@@ -1,14 +1,28 @@
 import type { Backend } from "../ipc";
 import type { Project } from "./useProject";
-import type { ReviewList } from "../lib/state";
-import { notesCsv, notesPage, rowsFor } from "../lib/exportNotes.js";
-import { frameImage } from "../lib/draw.js";
+import type { Note, ReviewList } from "../lib/state";
+import { notesCsv, rowsFor, type ExportRow } from "../lib/exportNotes.js";
+import { canvasBytes, frameCanvas } from "../lib/draw.js";
+import { summaryPdf } from "../lib/summaryPdf.js";
+import { safeName, zip } from "../lib/zip.js";
+import type { PdfImage } from "../lib/pdf";
 import { Player } from "../player/player.js";
-import { b64 } from "../lib/seal.js";
 
-/** Frames with their drawings, for the printable page. Loads each version once. */
-async function framesFor(backend: Backend, project: Project, rows: ReturnType<typeof rowsFor>): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
+// Notes out of Cerno: a CSV for editors, a one-click PDF summary with each
+// note's frame, and a ZIP of the frames with their drawings for artists.
+
+/** Each note's frame with its drawing, made into whatever `make` returns. Loads each version once. */
+async function framesFor<T>(
+  backend: Backend,
+  project: Project,
+  rows: ExportRow[],
+  maxWidth: number,
+  make: (c: HTMLCanvasElement, n: Note, row: ExportRow) => Promise<T>,
+  progress: (done: number, all: number) => void
+): Promise<Map<string, T>> {
+  const out = new Map<string, T>();
+  const all = rows.reduce((k, r) => k + (r.meta ? r.notes.length : 0), 0);
+  let done = 0;
   for (const row of rows) {
     if (!row.meta || !row.notes.length) continue;
     try {
@@ -16,15 +30,19 @@ async function framesFor(backend: Backend, project: Project, rows: ReturnType<ty
         const img = new Image();
         img.src = backend.mediaUrl(project.root, row.item.id, "still.jpg");
         await img.decode();
-        for (const n of row.notes) out.set(n.id, `data:image/png;base64,${b64(await frameImage(img, n.drawing, 640))}`);
+        for (const n of row.notes) {
+          out.set(n.id, await make(frameCanvas(img, n.drawing, maxWidth), n, row));
+          progress(++done, all);
+        }
         continue;
       }
       const review = await backend.mediaSource(project.root, row.item.id, "review.mp4");
       if (!review) continue;
       const player = await Player.load({ review, fps: row.meta.fps }, { maxFrames: 24 });
-      for (const n of row.notes) {
+      for (const n of [...row.notes].sort((a, b) => a.frame - b.frame)) {
         const bmp = await player.exactFrame(n.frame);
-        if (bmp) out.set(n.id, `data:image/png;base64,${b64(await frameImage(bmp, n.drawing, 640))}`);
+        if (bmp) out.set(n.id, await make(frameCanvas(bmp, n.drawing, maxWidth), n, row));
+        progress(++done, all);
       }
       player.destroy();
     } catch {
@@ -35,30 +53,59 @@ async function framesFor(backend: Backend, project: Project, rows: ReturnType<ty
 }
 
 export function ExportMenu({ backend, project, list, close, flash }: { backend: Backend; project: Project; list: ReviewList | null; close: () => void; flash: (t: string) => void }) {
-  const go = async (format: "csv" | "page") => {
+  const go = async (format: "csv" | "pdf" | "frames") => {
     close();
     const only = list ? new Set(list.items) : undefined;
     const rows = rowsFor(project.shots, project.state, project.metas, only);
-    if (!rows.length) {
+    if (!rows.some((r) => r.notes.length)) {
       flash("No notes to export yet.");
       return;
     }
-    const base = `${list?.name ?? project.file?.name ?? "Cerno"} notes`;
+    const name = list?.name ?? project.file?.name ?? "Cerno";
+    const progress = (done: number, all: number) => flash(`Gathering frames ${done} of ${all}…`);
     if (format === "csv") {
-      if (await backend.saveAs(`${base}.csv`, new TextEncoder().encode(notesCsv(rows, project.state)))) flash("Notes saved");
+      if (await backend.saveAs(`${name} notes.csv`, new TextEncoder().encode(notesCsv(rows, project.state)))) flash("Notes saved");
+      return;
+    }
+    if (format === "pdf") {
+      flash("Gathering frames…");
+      const frames = await framesFor<PdfImage>(backend, project, rows, 720, async (c) => ({ jpeg: await canvasBytes(c, "image/jpeg", 0.86), width: c.width, height: c.height }), progress);
+      const pdf = summaryPdf(`${name} review`, rows, project.state, frames);
+      if (await backend.saveAs(`${safeName(name)} review.pdf`, pdf)) flash("Summary saved");
       return;
     }
     flash("Gathering frames…");
-    const html = notesPage(base, rows, project.state, await framesFor(backend, project, rows));
-    if (await backend.saveAs(`${base}.html`, new TextEncoder().encode(html))) flash("Saved. Open it and print to PDF.");
+    const used = new Set<string>();
+    const files = await framesFor(
+      backend,
+      project,
+      rows,
+      4096,
+      async (c, n, row) => {
+        let base = safeName(`${row.shot.name} ${row.item.label} f${String(n.frame + 1).padStart(4, "0")} ${n.name}`);
+        for (let k = 2; used.has(base); k += 1) base = `${base.replace(/ \(\d+\)$/, "")} (${k})`;
+        used.add(base);
+        return { name: `${base}.png`, bytes: await canvasBytes(c) };
+      },
+      progress
+    );
+    if (!files.size) {
+      flash("Couldn't read any of these frames here.");
+      return;
+    }
+    const csv = { name: "notes.csv", bytes: new TextEncoder().encode(notesCsv(rows, project.state)) };
+    if (await backend.saveAs(`${safeName(name)} frames.zip`, zip([...files.values(), csv]))) flash(`Saved ${files.size} ${files.size === 1 ? "frame" : "frames"}`);
   };
   return (
     <>
-      <button className="menu-item" onClick={() => void go("csv")}>
-        Export notes as CSV{list ? ` (${list.name})` : ""}
+      <button className="menu-item" data-testid="export-pdf" onClick={() => void go("pdf")}>
+        Export PDF summary{list ? ` (${list.name})` : ""}
       </button>
-      <button className="menu-item" onClick={() => void go("page")}>
-        Export notes with frames…
+      <button className="menu-item" data-testid="export-frames" onClick={() => void go("frames")}>
+        Export frames with drawings
+      </button>
+      <button className="menu-item" data-testid="export-csv" onClick={() => void go("csv")}>
+        Export notes as CSV
       </button>
     </>
   );

@@ -20,8 +20,11 @@ import { STATUS_LABEL } from "../components/ShotList.js";
 import { useReviewKeys } from "../components/useReviewKeys.js";
 import { runPlayback } from "../components/playbackKeys.js";
 import { useLive } from "../components/useLive.js";
+import { useView } from "../components/useView.js";
 import { PEN_COLORS, PEN_WIDTHS } from "../lib/prefs.js";
 import { browserSecret } from "./useShareLink.js";
+
+const NO_GUIDES = { matte: null, matteOpacity: 0.85, guideThirds: false, guideSafe: false, guideCenter: false };
 
 // The review a client sees in their browser: the versions they were sent,
 // notes and drawings, Approve / Request changes, and live sessions with the
@@ -210,8 +213,10 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
   const vIndex = versions.findIndex((v) => v.id === item?.id);
   const sIndex = shot ? shots.indexOf(shot) : -1;
 
+  const view = useView(item?.id ?? null);
   useReviewKeys((c: Command) => {
     if (runPlayback(c, p, frame, jRate)) return;
+    if (c !== "fullScreen" && c !== "leave" && view.run(c)) return;
     switch (c) {
       case "prevVersion":
         if (vIndex > 0) setMediaId(versions[vIndex - 1].id);
@@ -286,6 +291,8 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
             mark={state.status.get(item.id)}
             compare={compare?.mode ?? null}
             compareWith={compare?.other ?? null}
+            allShots={[shot]}
+            ready={() => true}
             onVersion={(v) => (setMediaId(v.id), setPending([]))}
             onStatus={setStatus}
             onCompare={(mode, other) => setCompare(mode && other ? { mode, other, split: compare?.split ?? 0.5, opacity: compare?.opacity ?? 0.5, offset: compare?.offset ?? 0 } : null)}
@@ -334,6 +341,12 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
             hold={0}
             ghost={false}
             strip={null}
+            zoom={view.zoom}
+            onZoom={view.setZoom}
+            guides={NO_GUIDES}
+            jumping={view.jumping}
+            onJumping={view.setJumping}
+            fitted={view.fitted}
             compare={compare && otherItem ? { mode: compare.mode, media: otherMedia, label: otherItem.label, mainLabel: item.label, offset: compare.offset, split: compare.split, opacity: compare.opacity } : null}
             live={live.overlay}
             onStroke={(s) => {

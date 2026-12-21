@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import type { MediaMeta } from "../types";
 import { timecodeAt } from "../lib/timecode.js";
+import { Waveform } from "./Waveform.js";
 
 export interface Tick {
   id: string;
@@ -21,12 +22,16 @@ interface Props {
   buffered?: [number, number][];
   /** Other people's playheads in a live session. */
   others?: { key: string; frame: number; color: string }[];
+  /** The sound's waveform (wave.bin), drawn under the track. */
+  wave?: Uint8Array | null;
   onSeek: (frame: number, drag: boolean) => void;
   onTick?: (id: string) => void;
   onScrubEnd?: () => void;
+  /** Click the frame number: go to a frame or timecode. */
+  onJump?: () => void;
 }
 
-export function Timeline({ meta, frame, loop, ticks, strip, buffered = [], others = [], onSeek, onTick, onScrubEnd }: Props) {
+export function Timeline({ meta, frame, loop, ticks, strip, buffered = [], others = [], wave, onSeek, onTick, onScrubEnd, onJump }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
   // Where the pointer put the playhead. The playhead and the frame number follow
@@ -87,8 +92,8 @@ export function Timeline({ meta, frame, loop, ticks, strip, buffered = [], other
   const tile = hover !== null && strip ? Math.min(19, Math.floor((hover / last) * 20)) : null;
 
   return (
-    <div className="timeline">
-      <div className="timeline-read">
+    <div className={`timeline ${wave ? "has-wave" : ""}`}>
+      <button className="timeline-read" onClick={onJump} title="Go to a frame or timecode (G)" data-testid="jump-open">
         {/* As wide as the longest frame number, so the bar never shifts while the number changes. */}
         <span className="tc tc-frame" data-testid="frame-number" style={{ minWidth: `${String(meta.frames).length}ch` }}>
           {shown + 1}
@@ -97,7 +102,7 @@ export function Timeline({ meta, frame, loop, ticks, strip, buffered = [], other
         <span className="tc" data-testid="timecode">
           {timecodeAt(shown, meta.fps, meta.timecode)}
         </span>
-      </div>
+      </button>
       <div
         ref={bar}
         className={`timeline-bar ${dragging ? "is-dragging" : ""}`}
@@ -108,6 +113,7 @@ export function Timeline({ meta, frame, loop, ticks, strip, buffered = [], other
         onPointerCancel={up}
         onPointerLeave={() => setHover(null)}
       >
+        {wave && <Waveform peaks={wave} />}
         <div className="timeline-track" />
         {buffered.map(([a, b]) => (
           <div key={a} className="timeline-buffer" style={{ left: pct(a), width: `calc(${pct(b)} - ${pct(a)})` }} />

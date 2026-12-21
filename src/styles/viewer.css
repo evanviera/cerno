@@ -10,6 +10,7 @@
   position: relative;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
   background: var(--stage-bg);
 }
 
@@ -24,11 +25,55 @@
   background: var(--stage-bg);
 }
 
-.seq-ask .row {
+.wait-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  width: min(420px, 100%);
+  line-height: 1.5;
+}
+
+.wait-card p {
+  margin: 0;
+}
+
+.wait-card .row {
   display: flex;
   gap: var(--ui-space-3);
   justify-content: center;
-  margin-top: var(--ui-space-5);
+  margin-top: var(--ui-space-4);
+}
+
+.wait-title {
+  color: var(--ui-text-strong);
+  font-size: var(--ui-text-base);
+  font-weight: var(--ui-weight-medium);
+}
+
+.wait-name {
+  overflow: hidden;
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wait-card .prep-bar {
+  height: 4px;
+  margin-top: var(--ui-space-3);
+}
+
+.wait-sub {
+  display: flex;
+  justify-content: space-between;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.wait-sub:only-of-type,
+.wait-sub span:only-child {
+  margin: 0 auto;
 }
 
 .frame-view {
@@ -37,9 +82,25 @@
   overflow: hidden;
 }
 
+.frame-zoom {
+  position: absolute;
+  inset: 0;
+}
+
 .frame-canvas {
   position: absolute;
   background: var(--ui-ink);
+}
+
+/* Zoomed far in: show the pixels as they are. */
+.frame-canvas.is-pixels {
+  image-rendering: pixelated;
+}
+
+.guides {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
 }
 
 .frame-wait {
@@ -190,6 +251,51 @@
   min-width: 150px;
   font-family: var(--ui-font-mono);
   font-size: var(--ui-text-xs);
+}
+
+button.timeline-read {
+  padding: var(--ui-space-1) var(--ui-space-2);
+  margin-left: calc(-1 * var(--ui-space-2));
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  cursor: text;
+}
+
+button.timeline-read:hover {
+  background: var(--ui-surface-hover);
+}
+
+.timeline.has-wave {
+  height: 52px;
+}
+
+.timeline.has-wave .timeline-bar {
+  height: 40px;
+}
+
+.timeline.has-wave .timeline-track,
+.timeline.has-wave .timeline-buffer {
+  top: 19px;
+}
+
+.timeline.has-wave .timeline-loop {
+  top: 4px;
+  height: 32px;
+  opacity: 0.6;
+}
+
+/* The sound, faint, behind the track. */
+.timeline-wave {
+  position: absolute;
+  inset: 2px 0;
+  width: 100%;
+  height: calc(100% - 4px);
+  color: var(--ui-text-faint);
+  opacity: 0.35;
+  pointer-events: none;
 }
 
 .timeline-read.is-right {
@@ -410,4 +516,110 @@
   background: var(--ui-input);
   border: 1px solid var(--ui-border-soft);
   border-radius: var(--ui-radius-sm);
+}
+
+.stage.can-pan {
+  cursor: grab;
+}
+
+.stage.is-panning,
+.stage.is-panning * {
+  cursor: grabbing !important;
+}
+
+/* How far in, and the way back out. */
+.zoom-chip {
+  position: absolute;
+  right: var(--ui-space-5);
+  bottom: var(--ui-space-5);
+  z-index: 4;
+  height: 24px;
+  padding: 0 var(--ui-space-4);
+  color: var(--ui-text);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-xs);
+  background: var(--ui-surface-raised);
+  border: 1px solid var(--ui-border-soft);
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+}
+
+.zoom-chip:hover {
+  color: var(--ui-text-strong);
+}
+
+.jump-box {
+  position: absolute;
+  bottom: var(--ui-space-5);
+  left: var(--ui-space-6);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-4);
+  background: var(--ui-surface-raised);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+  box-shadow: var(--ui-shadow);
+}
+
+.jump-box input {
+  width: 240px;
+  height: 30px;
+  padding: 0 var(--ui-space-4);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-sm);
+  background: var(--ui-input);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+}
+
+.jump-box input:focus {
+  outline: none;
+  box-shadow: var(--ui-focus);
+}
+
+.jump-box input.is-bad {
+  border-color: var(--ui-danger);
+}
+
+.jump-hint {
+  color: var(--ui-text-faint);
+  font-size: var(--ui-text-xs);
+}
+
+.view-controls {
+  display: flex;
+  gap: var(--ui-space-2);
+  align-items: center;
+}
+
+.view-controls .menu-wrap > .btn {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 var(--ui-space-3);
+  color: var(--ui-text-muted);
+  background: none;
+  border-color: transparent;
+}
+
+.guides-label {
+  display: grid;
+  place-items: center;
+}
+
+.guides-label.is-on {
+  color: var(--ui-text-strong);
+}
+
+/* Full screen: only the picture, the timeline and the transport. */
+.project.is-full > .main {
+  grid-column: 1 / -1;
+}
+
+.project.is-full > .shot-list,
+.project.is-full > .notes-panel,
+.project.is-full .top-bar,
+.project.is-full .resizer {
+  display: none;
 }

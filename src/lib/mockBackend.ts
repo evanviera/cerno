@@ -1,6 +1,7 @@
 import { rangeSource } from "../player/bytes.js";
 import type { Backend } from "../ipc";
 import type { AppConfig, FileEntry } from "../types";
+import { extraFiles, extraIds, mockChecks, mockMaker } from "./mockScenario.js";
 
 // The browser build's stand-in for the native side: the demo project in
 // public/demo/ (made by scripts/make-demo-media.mjs) is the review folder,
@@ -32,6 +33,7 @@ function randomHex(n: number) {
 export function mockBackend(): Backend {
   const listeners = new Map<string, Set<(p: unknown) => void>>();
   const emit = (event: string, payload: unknown) => listeners.get(event)?.forEach((h) => h(payload));
+  const maker = mockMaker(emit);
   window.addEventListener("storage", (e) => {
     if (e.key?.startsWith(`${KEY}file:`)) emit("folder-changed", e.key.slice(KEY.length + 5));
   });
@@ -56,11 +58,12 @@ export function mockBackend(): Backend {
       return DEMO_ROOT;
     },
     async scan() {
-      return (await demo()).files;
+      return [...(await demo()).files, ...extraFiles()];
     },
     async mediaIds(_root, items) {
       const m = await demo();
-      return items.map((i) => m.ids[i.paths[0]] ?? "");
+      const extra = extraIds();
+      return items.map((i) => m.ids[i.paths[0]] ?? extra[i.paths[0]] ?? "");
     },
     async downloadFiles(_root, paths) {
       for (const pct of [0, 1]) for (const h of listeners.get("download") ?? []) h({ path: paths[0], pct });
@@ -89,8 +92,18 @@ export function mockBackend(): Backend {
       }
       return out;
     },
-    async makeProxies() {
-      // the demo's proxies are already made
+    async makeProxies(_root, jobs) {
+      // The demo's proxies are already made; the "pending" scenario's go through a pretend maker.
+      maker.add(jobs.filter((j) => j.kind !== "scrub"));
+    },
+    async prioritize(_root, id) {
+      return maker.prioritize(id);
+    },
+    async proxyQueue() {
+      return maker.order();
+    },
+    async checkMedia(_root, items) {
+      return mockChecks(items);
     },
     async proxyMetas(_root, ids) {
       const out: Record<string, string> = {};
@@ -140,6 +153,24 @@ export function mockBackend(): Backend {
     },
     async takeLink() {
       return null;
+    },
+    async notify(title, body) {
+      // Tests read these; the browser build shows nothing.
+      const w = window as unknown as { cernoNotified?: { title: string; body: string }[] };
+      (w.cernoNotified ??= []).push({ title, body });
+    },
+    async fullscreen(on) {
+      try {
+        if (on && !document.fullscreenElement) await document.documentElement.requestFullscreen();
+        if (!on && document.fullscreenElement) await document.exitFullscreen();
+      } catch {
+        // the browser said no (tests, iframes): the app still hides its panels
+      }
+    },
+    onFullscreen(handler) {
+      const on = () => handler(!!document.fullscreenElement);
+      document.addEventListener("fullscreenchange", on);
+      return () => document.removeEventListener("fullscreenchange", on);
     }
   };
 }

@@ -3,6 +3,7 @@
 //! device key and config, reads the review folder, makes review copies with
 //! ffmpeg, serves them to the player, and talks to other Forme apps.
 
+mod check;
 mod ffmpeg;
 mod ids;
 mod menu;
@@ -164,6 +165,30 @@ fn make_proxies(app: AppHandle, state: State<AppState>, root: String, jobs: Vec<
         let _ = app.emit("proxy:progress", p);
     }
     Ok(())
+}
+
+/// Move an item to the front of the line for review copies (the person is looking at it).
+#[tauri::command]
+fn prioritize_proxy(state: State<AppState>, root: String, id: String) -> Result<bool, String> {
+    Ok(state.maker.prioritize(&state.root(&root)?, &id))
+}
+
+/// The line for review copies, first first.
+#[tauri::command]
+fn proxy_queue(state: State<AppState>) -> Vec<proxy::Queued> {
+    state.maker.order()
+}
+
+/// Which of these local movies have a picture (sound-only files and
+/// unreadable ones are left out of the list). Reads only file headers.
+#[tauri::command]
+async fn check_media(state: State<'_, AppState>, root: String, items: Vec<check::CheckItem>) -> Result<Vec<check::Verdict>, String> {
+    let root = state.root(&root)?;
+    blocking(move || {
+        let t = ffmpeg::tools()?;
+        Ok(check::check_all(t, &root, &items))
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -373,6 +398,8 @@ fn serve_media(state: &AppState, path: &str, range: Option<&str>) -> tauri::http
         "audio/mp4"
     } else if file.ends_with(".json") {
         "application/json"
+    } else if file.ends_with(".bin") {
+        "application/octet-stream"
     } else {
         "image/jpeg"
     };
@@ -412,6 +439,7 @@ pub fn run() {
     let app = builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
             let pairing_dir = app.path().data_dir()?.join("Forme");
@@ -462,6 +490,9 @@ pub fn run() {
             append_lines,
             read_notes,
             make_proxies,
+            prioritize_proxy,
+            proxy_queue,
+            check_media,
             proxy_metas,
             watch_folder,
             open_original,

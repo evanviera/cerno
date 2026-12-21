@@ -216,6 +216,9 @@ export class Player {
   }
 
   /** The picture for the current frame, for redraws (resize, overlays). */
+  /** Played forward to the end with looping off (playing a list through moves on). */
+  onEnd: (() => void) | null = null;
+
   picture(): ImageBitmap | null {
     return this.full.peek(this.state.frame) ?? this.scrub?.peek(this.state.frame) ?? this.shown;
   }
@@ -424,6 +427,7 @@ export class Player {
         this.emit({ playing: false });
         this.stopAudio();
         void this.seek(hi);
+        this.onEnd?.();
         return;
       }
     } else if (rate < 0 && target < lo) {

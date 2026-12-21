@@ -22,6 +22,22 @@
   box-shadow: var(--ui-shadow);
 }
 
+/* Menus at the bottom of the window open upward. */
+.menu-up > .menu {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.menu-scroll {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.menu-range input {
+  flex: 1;
+  min-width: 0;
+}
+
 .menu-item {
   display: flex;
   gap: var(--ui-space-4);

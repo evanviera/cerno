@@ -1,0 +1,102 @@
+import type { LeftOut, MediaCheck, MediaItem, MediaMeta, ProxyProgress, Shot } from "../types";
+
+// Only files that can be reviewed are listed. A movie is checked for a
+// picture before it shows up (sound-only MXF tracks and .mov stems, and files
+// ffprobe can't read, are left out); anything whose review copy failed sits
+// with them until it's tried again. Verdicts are kept on this computer by
+// content id, so each file is checked once.
+
+const KEY = "cerno:checked";
+/** Plenty for many folders; the oldest go first. */
+const MAX_KEPT = 20_000;
+
+export function loadChecks(): Record<string, MediaCheck> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, [MediaCheck["verdict"], string?]>;
+    const out: Record<string, MediaCheck> = {};
+    for (const [id, [verdict, reason]] of Object.entries(raw)) out[id] = { id, verdict, reason };
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Only lasting answers are kept: not "offline" or "missing", which change by themselves. */
+export function saveChecks(checks: Record<string, MediaCheck>): void {
+  const keep = Object.values(checks).filter((c) => c.verdict === "ok" || c.verdict === "no-picture" || c.verdict === "unreadable");
+  const raw: Record<string, [string, string?]> = {};
+  for (const c of keep.slice(-MAX_KEPT)) raw[c.id] = c.reason ? [c.verdict, c.reason] : [c.verdict];
+  try {
+    localStorage.setItem(KEY, JSON.stringify(raw));
+  } catch {
+    // full; checking again next time is fine
+  }
+}
+
+/** A local movie with no review copy yet, and no verdict: it needs checking before it's listed. */
+export function needsCheck(v: MediaItem, metas: Record<string, MediaMeta>, checks: Record<string, MediaCheck>): boolean {
+  return v.kind === "video" && v.local && !!v.id && !metas[v.id] && !checks[v.id];
+}
+
+export interface Split {
+  shots: Shot[];
+  leftOut: LeftOut[];
+  /** Movies not listed yet because they're being checked. */
+  checking: number;
+}
+
+export function splitReviewable(all: Shot[], metas: Record<string, MediaMeta>, checks: Record<string, MediaCheck>, progress: Record<string, ProxyProgress>, hideUnchecked: boolean): Split {
+  const leftOut: LeftOut[] = [];
+  let checking = 0;
+  const keep = (v: MediaItem): boolean => {
+    if (!v.id || metas[v.id]) return true;
+    const p = progress[v.id];
+    if (p?.state === "not-media") return leftOut.push({ item: v, why: "no-picture" }) < 0;
+    if (p?.state === "failed") return leftOut.push({ item: v, why: "failed", reason: p.error }) < 0;
+    const c = checks[v.id];
+    if (c?.verdict === "no-picture" || c?.verdict === "unreadable") return leftOut.push({ item: v, why: c.verdict, reason: c.reason }) < 0;
+    if (hideUnchecked && needsCheck(v, metas, checks)) {
+      checking += 1;
+      return false;
+    }
+    return true;
+  };
+  const shots: Shot[] = [];
+  for (const s of all) {
+    const versions = s.versions.filter(keep);
+    if (versions.length === s.versions.length) shots.push(s);
+    else if (versions.length) shots.push({ ...s, versions });
+  }
+  return { shots, leftOut, checking };
+}
+
+/** Time left while making a review copy, from how fast it has gone so far. */
+export class Eta {
+  private first = new Map<string, { t: number; pct: number }>();
+
+  /** Seconds left, or undefined until it's had a few seconds to tell. */
+  update(id: string, pct: number, now: number): number | undefined {
+    const f = this.first.get(id);
+    if (!f || pct < f.pct) {
+      this.first.set(id, { t: now, pct });
+      return undefined;
+    }
+    const dt = (now - f.t) / 1000;
+    const done = pct - f.pct;
+    if (dt < 3 || done <= 0.005) return undefined;
+    return Math.max(0, (dt / done) * (1 - pct));
+  }
+
+  forget(id: string): void {
+    this.first.delete(id);
+  }
+}
+
+/** "about 3 min left", "under a minute left", "1 h 20 min left". */
+export function etaLabel(seconds: number | undefined): string {
+  if (seconds === undefined) return "";
+  if (seconds < 60) return "under a minute left";
+  const min = Math.round(seconds / 60);
+  if (min < 60) return `about ${min} min left`;
+  return `about ${Math.floor(min / 60)} h ${min % 60} min left`;
+}

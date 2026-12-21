@@ -3,6 +3,8 @@ import type { MediaMeta } from "../types";
 import type { Note } from "../lib/state";
 import { timecodeAt } from "../lib/timecode.js";
 import { Avatar } from "./Avatar.js";
+import { MentionText, useMentionPicker } from "./Mentions.js";
+import { noteMentions, type Teammate } from "../lib/mentions.js";
 
 export interface NotesPanelHandle {
   focus(): void;
@@ -28,6 +30,10 @@ interface Props {
   onDelete: (n: Note) => void;
   onClearStrokes: () => void;
   extra?: (n: Note) => React.ReactNode;
+  /** People you can @mention (none on client links). */
+  team?: Teammate[];
+  /** Your name, to find notes that mention you. */
+  myName?: string;
 }
 
 function when(at: number) {
@@ -36,13 +42,32 @@ function when(at: number) {
   return d.toDateString() === today.toDateString() ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
-function NoteItem({ n, meta, me, active, faded, onSelect, onReply, onResolve, onEdit, onDelete, extra }: { n: Note; meta: MediaMeta | null; me: string; active: boolean; faded?: boolean } & Pick<Props, "onSelect" | "onReply" | "onResolve" | "onEdit" | "onDelete" | "extra">) {
+const NO_TEAM: Teammate[] = [];
+
+function NoteItem({
+  n,
+  meta,
+  me,
+  active,
+  faded,
+  team = NO_TEAM,
+  myName = "",
+  onSelect,
+  onReply,
+  onResolve,
+  onEdit,
+  onDelete,
+  extra
+}: { n: Note; meta: MediaMeta | null; me: string; active: boolean; faded?: boolean } & Pick<Props, "onSelect" | "onReply" | "onResolve" | "onEdit" | "onDelete" | "extra" | "team" | "myName">) {
   const [reply, setReply] = useState("");
   const [replying, setReplying] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  const replyField = useRef<HTMLInputElement>(null);
+  const picker = useMentionPicker(team, reply, setReply, replyField);
+  const forMe = !!myName && noteMentions(n, myName);
   const frameLabel = n.frameEnd !== undefined ? `${n.frame + 1}–${n.frameEnd + 1}` : `${n.frame + 1}`;
   return (
-    <li className={`note ${active ? "is-active" : ""} ${n.resolved ? "is-resolved" : ""} ${faded ? "is-faded" : ""}`} data-testid="note" data-note={n.id}>
+    <li className={`note ${active ? "is-active" : ""} ${n.resolved ? "is-resolved" : ""} ${faded ? "is-faded" : ""} ${forMe ? "is-for-me" : ""}`} data-testid="note" data-note={n.id}>
       <button className="note-head" onClick={() => onSelect(n)}>
         <Avatar name={n.name} id={n.by} small />
         <span className="note-who">{n.name}</span>
@@ -71,7 +96,7 @@ function NoteItem({ n, meta, me, active, faded, onSelect, onReply, onResolve, on
       ) : (
         n.text && (
           <p className="note-text" onClick={() => onSelect(n)}>
-            {n.text}
+            <MentionText text={n.text} team={team} myName={myName} />
             {n.edited && <span className="note-edited"> (edited)</span>}
           </p>
         )
@@ -80,7 +105,7 @@ function NoteItem({ n, meta, me, active, faded, onSelect, onReply, onResolve, on
         <ul className="replies">
           {n.replies.map((r) => (
             <li key={r.id}>
-              <span className="note-who">{r.name}</span> {r.text}
+              <span className="note-who">{r.name}</span> <MentionText text={r.text} team={team} myName={myName} />
             </li>
           ))}
         </ul>
@@ -110,21 +135,27 @@ function NoteItem({ n, meta, me, active, faded, onSelect, onReply, onResolve, on
         </div>
       )}
       {replying && (
-        <input
-          className="reply-input"
-          autoFocus
-          placeholder="Reply"
-          value={reply}
-          onChange={(e) => setReply(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && reply.trim()) {
-              onReply(n, reply.trim());
-              setReply("");
-              setReplying(false);
-            }
-            if (e.key === "Escape") setReplying(false);
-          }}
-        />
+        <div className="mention-wrap">
+          {picker.list}
+          <input
+            ref={replyField}
+            className="reply-input"
+            autoFocus
+            placeholder={team.length ? "Reply (@ to mention someone)" : "Reply"}
+            value={reply}
+            onChange={(e) => setReply(e.target.value)}
+            onSelect={picker.track}
+            onKeyDown={(e) => {
+              if (picker.onKeyDown(e)) return;
+              if (e.key === "Enter" && reply.trim()) {
+                onReply(n, reply.trim());
+                setReply("");
+                setReplying(false);
+              }
+              if (e.key === "Escape") setReplying(false);
+            }}
+          />
+        </div>
       )}
     </li>
   );
@@ -132,13 +163,15 @@ function NoteItem({ n, meta, me, active, faded, onSelect, onReply, onResolve, on
 
 export const NotesPanel = forwardRef<NotesPanelHandle, Props>(function NotesPanel(props, ref) {
   const { notes, earlier, meta, frame, loop, me, pendingStrokes, activeId, canWrite, onAdd, onClearStrokes } = props;
-  const handlers = { onSelect: props.onSelect, onReply: props.onReply, onResolve: props.onResolve, onEdit: props.onEdit, onDelete: props.onDelete, extra: props.extra };
+  const { team = NO_TEAM, myName = "" } = props;
+  const handlers = { onSelect: props.onSelect, onReply: props.onReply, onResolve: props.onResolve, onEdit: props.onEdit, onDelete: props.onDelete, extra: props.extra, team, myName };
   const [text, setText] = useState("");
   const [range, setRange] = useState(false);
-  const [show, setShow] = useState<"open" | "all">("all");
+  const [show, setShow] = useState<"open" | "all" | "me">("all");
   const input = useRef<HTMLTextAreaElement>(null);
+  const picker = useMentionPicker(team, text, setText, input);
   useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }));
-  const visible = show === "open" ? notes.filter((n) => !n.resolved) : notes;
+  const visible = show === "open" ? notes.filter((n) => !n.resolved) : show === "me" ? notes.filter((n) => noteMentions(n, myName)) : notes;
   const open = notes.filter((n) => !n.resolved).length;
 
   const save = () => {
@@ -160,10 +193,25 @@ export const NotesPanel = forwardRef<NotesPanelHandle, Props>(function NotesPane
           <button className={show === "open" ? "is-on" : ""} onClick={() => setShow("open")}>
             Open
           </button>
+          {myName && (
+            <button className={show === "me" ? "is-on" : ""} onClick={() => setShow("me")} data-testid="notes-for-me" title="Notes that @mention you">
+              For me
+            </button>
+          )}
         </div>
       </header>
       <ul className="notes-list">
-        {visible.length === 0 && <li className="empty">{notes.length ? "Everything here is resolved." : "No notes yet. Press N to write one on this frame, or D to draw."}</li>}
+        {visible.length === 0 && (
+          <li className="empty">
+            {!notes.length
+              ? canWrite
+                ? "No notes yet. Press N to write one on this frame, or D to draw."
+                : "No notes yet. You can write one once this is ready to review."
+              : show === "me"
+                ? "No notes mention you here."
+                : "Everything here is resolved."}
+          </li>
+        )}
         {visible.map((n) => (
           <NoteItem key={n.id} n={n} meta={meta} me={me} active={n.id === activeId} {...handlers} />
         ))}
@@ -201,21 +249,26 @@ export const NotesPanel = forwardRef<NotesPanelHandle, Props>(function NotesPane
               </button>
             </div>
           )}
-          <textarea
-            ref={input}
-            data-testid="note-input"
-            placeholder="Write a note on this frame"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                save();
-              }
-              if (e.key === "Escape") (e.target as HTMLTextAreaElement).blur();
-            }}
-          />
+          <div className="mention-wrap">
+            {picker.list}
+            <textarea
+              ref={input}
+              data-testid="note-input"
+              placeholder={team.length ? "Write a note on this frame (@ to mention someone)" : "Write a note on this frame"}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onSelect={picker.track}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (picker.onKeyDown(e)) return;
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  save();
+                }
+                if (e.key === "Escape") (e.target as HTMLTextAreaElement).blur();
+              }}
+            />
+          </div>
           <div className="composer-row">
             <span className="hint">Enter to save</span>
             <button className="btn is-primary" data-testid="save-note" disabled={!text.trim() && pendingStrokes === 0} onClick={save}>

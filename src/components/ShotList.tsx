@@ -1,17 +1,25 @@
 import { memo, useMemo, useState } from "react";
-import type { MediaItem, ProxyProgress, Shot } from "../types";
+import type { LeftOut, MediaItem, ProxyProgress, QueuedJob, Shot } from "../types";
 import type { ReviewList, ReviewState } from "../lib/state";
 import { statusOf } from "../lib/state.js";
 import { latest } from "../lib/shots.js";
+import { LeftOutList, PrepBar, PrepHeader, prepOf } from "./ShotListParts.js";
 
 interface Props {
   title: string;
   shots: Shot[];
   state: ReviewState;
   progress: Record<string, ProxyProgress>;
+  queue: QueuedJob[];
+  checking: number;
+  leftOut: LeftOut[];
+  onRetry: (item: MediaItem) => void;
+  onRecheck: (item: MediaItem) => void;
   ready: (id: string) => boolean;
   poster: (item: MediaItem) => string | null;
   unread: (item: MediaItem) => boolean;
+  /** An unread note that @mentions you. */
+  mentioned?: (item: MediaItem) => boolean;
   current: string | null;
   list: ReviewList | null;
   onPick: (shot: Shot, item?: MediaItem) => void;
@@ -27,18 +35,28 @@ function typeOf(item: MediaItem): string {
   return item.kind === "sequence" ? `${ext} sequence` : ext;
 }
 
-function proxyNote(item: MediaItem, progress: ProxyProgress | undefined, ready: boolean): string | null {
-  if (ready) return null;
-  if (!item.id) return item.local ? "Reading…" : "Online only";
-  if (!progress) return item.kind === "sequence" ? "Needs a frame rate" : item.local ? "Waiting to prepare" : "Being prepared elsewhere";
-  if (progress.state === "making") return `Preparing ${Math.round((progress.pct ?? 0) * 100)}%`;
-  if (progress.state === "claimed") return `Being prepared on ${progress.by ?? "another computer"}`;
-  if (progress.state === "failed") return "Couldn't prepare";
-  return "Waiting to prepare";
-}
-
 /** Memoized: the screen re-renders with every frame while playing or dragging, the list only when its own props change. */
-export const ShotList = memo(function ShotList({ title, shots, state, progress, ready, poster, unread, current, list, onPick, onPickList, onNewList }: Props) {
+export const ShotList = memo(function ShotList({
+  title,
+  shots,
+  state,
+  progress,
+  queue,
+  checking,
+  leftOut,
+  onRetry,
+  onRecheck,
+  ready,
+  poster,
+  unread,
+  mentioned,
+  current,
+  list,
+  onPick,
+  onPickList,
+  onNewList
+}: Props) {
+  const busy = Object.values(progress).some((p) => p.state === "making");
   const [query, setQuery] = useState("");
   const shown = useMemo(() => {
     let out = shots;
@@ -78,13 +96,14 @@ export const ShotList = memo(function ShotList({ title, shots, state, progress, 
           </button>
         ))}
       </div>
+      <PrepHeader shots={shots} progress={progress} queue={queue} checking={checking} onPick={onPick} />
       <div className="shots">
         {shown.length === 0 && <div className="empty">{shots.length ? "Nothing matches." : "No movies or stills in this folder yet. Drop some in and they'll show up here."}</div>}
         {shown.map((s) => {
           const versions = list ? s.versions.filter((v) => list.items.includes(v.id)) : s.versions;
-          const top = list ? versions[versions.length - 1] ?? latest(s) : latest(s);
+          const top = list ? (versions[versions.length - 1] ?? latest(s)) : latest(s);
           const status = top.id ? statusOf(state, top.id) : "review";
-          const note = proxyNote(top, progress[top.id], ready(top.id));
+          const prep = prepOf(top, progress[top.id], ready(top.id), queue, busy);
           const img = poster(top);
           const header = s.dir !== lastDir ? s.dir : null;
           lastDir = s.dir;
@@ -94,22 +113,32 @@ export const ShotList = memo(function ShotList({ title, shots, state, progress, 
               <button className={`shot ${current === s.key ? "is-on" : ""}`} onClick={() => onPick(s, list ? top : undefined)} data-testid="shot" data-shot={s.name}>
                 <span className="shot-thumb">{img ? <img src={img} alt="" draggable={false} /> : <span className="shot-thumb-empty" />}</span>
                 <span className="shot-text">
-                  <span className="shot-name">
-                    {unread(top) && <span className="dot is-unread" title="New notes" />}
-                    {s.name}
+                  <span className="shot-name" title={top.paths[0]}>
+                    {mentioned?.(top) ? (
+                      <span className="at-mark" title="A new note mentions you" data-testid="mentioned">
+                        @
+                      </span>
+                    ) : (
+                      unread(top) && <span className="dot is-unread" title="New notes" />
+                    )}
+                    <span className="shot-name-text">{s.name}</span>
                   </span>
                   <span className="shot-meta">
                     <span className={`dot status-${status}`} title={STATUS_LABEL[status]} />
-                    {top.label}
-                    <span className="faint"> · {typeOf(top)}</span>
-                    {s.versions.length > 1 && <span className="faint"> · {s.versions.length} versions</span>}
+                    <span className="shot-meta-text">
+                      {top.label}
+                      <span className="faint"> · {typeOf(top)}</span>
+                      {s.versions.length > 1 && <span className="faint"> · {s.versions.length} versions</span>}
+                    </span>
                   </span>
-                  {note && <span className="shot-note">{note}</span>}
+                  {prep && <span className="shot-note">{prep.text}</span>}
+                  {prep?.pct !== undefined && <PrepBar pct={prep.pct} />}
                 </span>
               </button>
             </div>
           );
         })}
+        <LeftOutList leftOut={leftOut} onRetry={onRetry} onRecheck={onRecheck} />
       </div>
     </nav>
   );

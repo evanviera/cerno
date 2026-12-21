@@ -48,15 +48,25 @@ for (const [path, src, secs, fps] of clips) {
   mkdirSync(dir, { recursive: true });
   const rate = `${fps[0]}/${fps[1]}`;
   const lavfi = src.includes(":d=") ? src : `${src}`;
-  ff(["-f", "lavfi", "-t", String(secs), "-i", lavfi, "-f", "lavfi", "-t", String(secs), "-i", "sine=frequency=220:sample_rate=48000", "-r", rate,
+  ff(["-f", "lavfi", "-t", String(secs), "-i", lavfi, "-f", "lavfi", "-t", String(secs), "-i", "aevalsrc=sin(220*2*PI*t)*(0.1+0.9*abs(sin(1.3*t))*abs(sin(0.37*t+1))):s=48000", "-r", rate,
     "-c:v", "libx264", "-profile:v", "high", "-pix_fmt", "yuv420p", "-g", "12", "-keyint_min", "12", "-sc_threshold", "0", "-bf", "0", "-crf", "16",
     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", join(dir, "review.mp4")]);
   ff(["-i", join(dir, "review.mp4"), "-an", "-vf", "scale=640:-2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "1", "-bf", "0", "-crf", "24", "-movflags", "+faststart", join(dir, "scrub.mp4")]);
   ff(["-i", join(dir, "review.mp4"), "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", join(dir, "poster.jpg")]);
   const frames = Number(execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", join(dir, "review.mp4")]).toString().trim());
   ff(["-i", join(dir, "review.mp4"), "-vf", `select='not(mod(n\\,${Math.max(1, Math.floor(frames / 20))}))',scale=160:-2,tile=20x1`, "-frames:v", "1", "-q:v", "5", join(dir, "strip.jpg")]);
+  // The waveform as the app makes it (ffmpeg.rs: peaks_of, wave_buckets).
+  const pcm = execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", join(dir, "review.mp4"), "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "4000", "-f", "s16le", "-"], { maxBuffer: 1 << 28 });
+  const samples = new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length >> 1);
+  const buckets = Math.min(8192, Math.max(512, Math.floor(secs * 50)));
+  const wave = new Uint8Array(buckets);
+  samples.forEach((v, i) => {
+    const b = Math.floor((i * buckets) / samples.length);
+    wave[b] = Math.max(wave[b], Math.min(255, Math.round(Math.sqrt(Math.abs(v) / 32768) * 255)));
+  });
+  writeFileSync(join(dir, "wave.bin"), wave);
   const size = 40_000_000 + Math.round(Math.random() * 20_000_000);
-  const meta = { format: 1, id, kind: "video", frames, fps, width: path.startsWith("qa/") ? 320 : W, height: path.startsWith("qa/") ? 180 : H, timecode: path.startsWith("sh020") ? "01:00:10:00" : "00:00:00:00", hasAudio: true, codec: "prores", source: { name: path.split("/").pop(), size }, encoder: "libx264 (demo)", app: "demo", madeAt: t };
+  const meta = { format: 1, id, kind: "video", frames, fps, width: path.startsWith("qa/") ? 320 : W, height: path.startsWith("qa/") ? 180 : H, timecode: path.startsWith("sh020") ? "01:00:10:00" : "00:00:00:00", hasAudio: true, wave: true, codec: "prores", source: { name: path.split("/").pop(), size }, encoder: "libx264 (demo)", app: "demo", madeAt: t };
   writeFileSync(join(dir, "meta.json"), JSON.stringify(meta, null, 2));
   files.push({ path, size, mtime: t, local: true });
   ids[path] = id;
