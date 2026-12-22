@@ -32,6 +32,8 @@ export interface CompareState {
 interface Props {
   media: LoadedMedia;
   meta: MediaMeta;
+  /** Shown while the picture is on its way. */
+  poster?: string | null;
   state: PlayerState | null;
   notes: Note[];
   activeNote: string | null;
@@ -187,7 +189,7 @@ export function Viewer(props: Props) {
 
   let stage;
   if (!compare) {
-    stage = <FrameView media={media} pad={16} zoom={zoom} onRect={setRect} className="is-main" children={overlay} />;
+    stage = <FrameView media={media} poster={props.poster} pad={16} zoom={zoom} onRect={setRect} className="is-main" children={overlay} />;
   } else if (compare.mode === "side") {
     stage = (
       <div className="compare-side">

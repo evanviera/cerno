@@ -1,7 +1,7 @@
 import { rangeSource } from "../player/bytes.js";
 import type { Backend } from "../ipc";
 import type { AppConfig, FileEntry } from "../types";
-import { extraFiles, extraIds, mockChecks, mockMaker, tellApart } from "./mockScenario.js";
+import { extraFiles, extraIds, mockChecks, mockCloud, mockMaker, tellApart } from "./mockScenario.js";
 
 // The browser build's stand-in for the native side: the demo project in
 // public/demo/ (made by scripts/make-demo-media.mjs) is the review folder,
@@ -34,6 +34,7 @@ export function mockBackend(): Backend {
   const listeners = new Map<string, Set<(p: unknown) => void>>();
   const emit = (event: string, payload: unknown) => listeners.get(event)?.forEach((h) => h(payload));
   const maker = mockMaker(emit);
+  const cloud = mockCloud(emit);
   window.addEventListener("storage", (e) => {
     if (e.key?.startsWith(`${KEY}file:`)) emit("folder-changed", e.key.slice(KEY.length + 5));
   });
@@ -70,6 +71,15 @@ export function mockBackend(): Backend {
     },
     async downloadFiles(_root, paths) {
       for (const pct of [0, 1]) for (const h of listeners.get("download") ?? []) h({ path: paths[0], pct });
+    },
+    async copiesHere(_root, ids) {
+      return cloud.where(ids);
+    },
+    async fetchCopies(_root, id) {
+      return cloud.fetch(id);
+    },
+    async stopFetching() {
+      cloud.stop();
     },
     async readText(root, rel) {
       const saved = get(`file:${root}:${rel}`);

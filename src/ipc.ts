@@ -11,7 +11,10 @@ export interface ProxyJob {
   fps?: [number, number];
 }
 
-export type BackendEvent = "folder-changed" | "proxy" | "queue" | "menu" | "open-link" | "download" | "ids";
+/** Where an item's review copies are. */
+export type CopyState = "here" | "cloud" | "none";
+
+export type BackendEvent = "folder-changed" | "proxy" | "queue" | "menu" | "open-link" | "download" | "copies" | "ids";
 
 /** Everything the UI needs from the native side. The browser build (dev and
  *  e2e tests) swaps in a mock that serves the demo project from public/demo/. */
@@ -30,6 +33,11 @@ export interface Backend {
   confirmIds(root: string, items: { paths: string[]; id: string }[], name: string): Promise<void>;
   /** Bring online-only files down to this computer (the person asked), reporting "download" events. */
   downloadFiles(root: string, paths: string[]): Promise<void>;
+  /** Are these items' review copies on this disk, only in the cloud, or not made yet? */
+  copiesHere(root: string, ids: string[]): Promise<CopyState[]>;
+  /** Download one item's review copies for a live session ("copies" events say how far). False if a newer ask or stopFetching ended it. */
+  fetchCopies(root: string, id: string): Promise<boolean>;
+  stopFetching(): Promise<void>;
   readText(root: string, rel: string): Promise<string | null>;
   /** Only cerno-data/project.json (when it doesn't exist yet) and cerno-data/AGENTS.md. */
   writeText(root: string, rel: string, text: string): Promise<void>;
@@ -88,7 +96,7 @@ function b64url(s: string): string {
 async function tauriBackend(): Promise<Backend> {
   const { invoke, convertFileSrc } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
-  const names: Record<BackendEvent, string> = { "folder-changed": "folder:changed", proxy: "proxy:progress", queue: "proxy:queue", menu: "menu", "open-link": "open-link", download: "download:progress", ids: "ids:changed" };
+  const names: Record<BackendEvent, string> = { "folder-changed": "folder:changed", proxy: "proxy:progress", queue: "proxy:queue", menu: "menu", "open-link": "open-link", download: "download:progress", copies: "copies:progress", ids: "ids:changed" };
   const url = (root: string, id: string, file: string) => convertFileSrc(`${b64url(root)}/${id}/${file}`, "cmedia");
   let notifyReady: Promise<boolean> | null = null;
   return {
@@ -101,6 +109,9 @@ async function tauriBackend(): Promise<Backend> {
     mediaIds: (root, items) => invoke("media_ids", { root, items: items.map((i) => i.paths) }),
     confirmIds: (root, items, name) => invoke("confirm_ids", { root, items: items.map(({ paths, id }) => ({ paths, id })), name }),
     downloadFiles: (root, paths) => invoke("download_files", { root, paths }),
+    copiesHere: (root, ids) => invoke("copies_here", { root, ids }),
+    fetchCopies: (root, id) => invoke("fetch_copies", { root, id }),
+    stopFetching: () => invoke("stop_fetching"),
     readText: (root, rel) => invoke("read_text", { root, rel }),
     writeText: (root, rel, text) => invoke("write_text", { root, rel, text }),
     appendLines: (root, rel, lines) => invoke("append_lines", { root, rel, lines }),

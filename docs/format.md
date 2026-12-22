@@ -118,10 +118,12 @@ An expired link answers 410 and its Durable Object deletes the record, notes and
 
 Sealed text over `/live/<room>` with a key from HKDF(project or link key, info "cerno-live-v1"). The room is the project's `live` key from `project.json`, or a link's key. Messages (`src/lib/live.ts`):
 
-- `here` (presence every few seconds: name, color, desktop or web, session, driving), `bye`
+- `here` (presence every few seconds: name, color, desktop or web, session, driving), `bye`. In a session the leader's also names what it's about (`items`: the media ids of the open review list, or of the version on screen), and everyone's says how much of it they can play now (`ready`: `{ have, of, pct }`), which makes "3 of 4 ready"
 - `state` from the driver on every change and every second: `{ session, shot, media, frame, playing, rate, at }`
 - `ping` and `pong` for clock sync (best of five round trips)
-- `pointer` (laser, about 30 per second), `stroke` (live drawing)
+- `pointer` (laser, about 30 per second), `stroke` (live drawing), `sheet` (finished strokes not saved yet, from number `from` on)
 - `ask`, `give` (hand over control), `end`
 
 A follower works out where the driver is now as `frame + (now − at) × fps × rate`. Under one frame off it does nothing. Up to three frames off it changes speed by at most 3%. Further off, it jumps.
+
+Joining or starting a session gets its review copies onto this computer first: copies still to be made here go to the front of the line, and online-only ones are downloaded, the version on screen before the rest. The leader can start anyway; whoever is still waiting sees the poster frame, then catches up.

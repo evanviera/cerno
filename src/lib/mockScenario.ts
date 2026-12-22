@@ -1,3 +1,4 @@
+import type { CopyState } from "../ipc";
 import type { FileEntry, MediaCheck, ProxyProgress, QueuedJob } from "../types";
 
 // For the browser build's tests and screenshots: with localStorage
@@ -5,7 +6,8 @@ import type { FileEntry, MediaCheck, ProxyProgress, QueuedJob } from "../types";
 // also holds movies with no review copy yet, a sound-only file and a broken
 // one, and a pretend maker works through the line. "versions" adds files whose
 // names make versions hard to tell; "lookalike" a new version that differs from
-// the last one only in the middle.
+// the last one only in the middle. "cloud" keeps the demo's review copies online
+// only until a live session fetches them.
 
 const EXTRA: { file: FileEntry; id: string; verdict: MediaCheck["verdict"]; reason?: string }[] = [
   { file: { path: "sh040/sh040_comp_v001.mov", size: 900_000_000, mtime: 1797340000000, local: true }, id: "aa00000000000001", verdict: "ok" },
@@ -61,6 +63,26 @@ export function mockChecks(items: { id: string; path: string }[]): MediaCheck[] 
     const e = EXTRA.find((x) => x.id === id);
     return { id, verdict: e?.verdict ?? "ok", reason: e?.reason, seconds: MESSY.find((m) => m.id === id)?.seconds };
   });
+}
+
+/** Where the demo's review copies are: here, or in the cloud until they're fetched ("cloud"). */
+export function mockCloud(emit: (event: string, payload: unknown) => void) {
+  const here = new Set<string>();
+  let turn = 0;
+  return {
+    where: (ids: string[]): CopyState[] => ids.map((id) => (/^(aa|bb|cc)/.test(id) ? "none" : scenario() === "cloud" && !here.has(id) ? "cloud" : "here")),
+    async fetch(id: string): Promise<boolean> {
+      const mine = ++turn;
+      for (let i = 1; i <= 10; i += 1) {
+        await new Promise((r) => setTimeout(r, 300));
+        if (turn !== mine) return false;
+        emit("copies", { path: id, pct: i / 10 });
+      }
+      here.add(id);
+      return true;
+    },
+    stop: () => void (turn += 1)
+  };
 }
 
 /** A pretend maker: works on the first job in line, slowly, and never finishes (there's no real file). */

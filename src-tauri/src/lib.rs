@@ -4,6 +4,7 @@
 //! ffmpeg, serves them to the player, and talks to other Forme apps.
 
 mod check;
+mod copies;
 mod ffmpeg;
 mod hash;
 mod ids;
@@ -38,6 +39,8 @@ struct AppState {
     maker: proxy::Maker,
     hashes: Arc<hash::Known>,
     checker: hash::Checker,
+    /// The live session's copies being downloaded.
+    fetching: Arc<copies::Turn>,
     /// A `cerno://` link that arrived before the window asked for it.
     pending_link: Mutex<Option<String>>,
 }
@@ -152,6 +155,42 @@ async fn download_files(app: AppHandle, state: State<'_, AppState>, root: String
         })
     })
     .await?
+}
+
+/// For each id: are its review copies on this disk ("here"), in the cloud ("cloud") or not made ("none")?
+#[tauri::command]
+async fn copies_here(state: State<'_, AppState>, root: String, ids: Vec<String>) -> Result<Vec<&'static str>, String> {
+    let root = state.root(&root)?;
+    blocking(move || ids.iter().map(|id| copies::state(&root, id)).collect()).await
+}
+
+/// Download one item's review copies for a live session ("copies:progress"
+/// says how far). False if another one was asked for, or `stop_fetching` came.
+#[tauri::command]
+async fn fetch_copies(app: AppHandle, state: State<'_, AppState>, root: String, id: String) -> Result<bool, String> {
+    let root = state.root(&root)?;
+    let turns = state.fetching.clone();
+    let turn = turns.take();
+    blocking(move || {
+        let mut last = -1.0f64;
+        copies::fetch(
+            &root,
+            &id,
+            || turns.is(turn),
+            |pct| {
+                if pct - last >= 0.01 || pct >= 1.0 {
+                    last = pct;
+                    let _ = app.emit("copies:progress", DownloadProgress { path: id.clone(), pct });
+                }
+            },
+        )
+    })
+    .await?
+}
+
+#[tauri::command]
+fn stop_fetching(state: State<AppState>) {
+    state.fetching.take();
 }
 
 #[tauri::command]
@@ -467,7 +506,7 @@ pub fn run() {
             let checker = hash::Checker::start(hashes.clone(), public.clone(), maker.idle(), move || {
                 let _ = handle.emit("ids:changed", ());
             });
-            app.manage(AppState { config_dir, pairing_dir, secret, public, roots: Mutex::new(HashSet::new()), watcher: Mutex::new(None), maker, hashes, checker, pending_link: Mutex::new(None) });
+            app.manage(AppState { config_dir, pairing_dir, secret, public, roots: Mutex::new(HashSet::new()), watcher: Mutex::new(None), maker, hashes, checker, fetching: Arc::default(), pending_link: Mutex::new(None) });
             // macOS hands links to the running app as Apple events.
             #[cfg(desktop)]
             {
@@ -507,6 +546,9 @@ pub fn run() {
             media_ids,
             confirm_ids,
             download_files,
+            copies_here,
+            fetch_copies,
+            stop_fetching,
             read_text,
             write_text,
             append_lines,

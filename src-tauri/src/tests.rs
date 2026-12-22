@@ -1,4 +1,4 @@
-use crate::{check, ffmpeg, hash, ids, is_openable_link, pairing, parse_media_path, parse_range, percent_decode, proxy, scan, store, watch};
+use crate::{check, copies, ffmpeg, hash, ids, is_openable_link, pairing, parse_media_path, parse_range, percent_decode, proxy, scan, store, watch};
 use base64::Engine;
 use std::fs;
 use std::path::Path;
@@ -224,6 +224,34 @@ fn downloads_read_files_through() {
     assert_eq!(seen.first(), Some(&(0, 9 * 1024 * 1024)));
     assert_eq!(seen.last(), Some(&(9 * 1024 * 1024, 9 * 1024 * 1024)));
     assert!(store::download(dir.path(), &["../x".into()], |_, _| {}).is_err());
+}
+
+#[test]
+fn a_sessions_copies_are_here_or_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = "00000000000000aa";
+    assert_eq!(copies::state(dir.path(), id), "none");
+    let media = dir.path().join("cerno-data/media").join(id);
+    fs::create_dir_all(&media).unwrap();
+    // Notes about a copy that hasn't synced in yet aren't a copy.
+    fs::write(media.join("meta.json"), "{}").unwrap();
+    assert_eq!(copies::state(dir.path(), id), "none");
+    fs::write(media.join("review.mp4"), vec![1u8; 20 * 1024 * 1024]).unwrap();
+    assert_eq!(copies::state(dir.path(), id), "here");
+    assert_eq!(copies::state(dir.path(), "../../etc"), "none");
+    // A newer ask ends the one before it.
+    let turns = copies::Turn::default();
+    let first = turns.take();
+    assert!(turns.is(first));
+    let second = turns.take();
+    assert!(!turns.is(first) && turns.is(second));
+    // Stopping leaves the rest unread.
+    let mut seen = 0;
+    let done = store::read_through(&[media.join("review.mp4")], |at, _| {
+        seen = at;
+        at < 8 * 1024 * 1024
+    });
+    assert_eq!((done, seen), (Ok(false), 8 * 1024 * 1024));
 }
 
 /// 0.1.0 tested its encoder with lavfi, which the bundled Mac ffmpeg doesn't

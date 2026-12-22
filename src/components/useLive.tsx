@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Stroke } from "../types";
 import type { Player, PlayerState } from "../player/player";
 import type { Layer, Dot } from "./DrawLayer";
-import { LiveClient, newPeerId, estimateOffset, driverFrame, followAction, type ClockSample, type LiveMsg, type LiveStatus, type Peer } from "../lib/live.js";
+import { LiveClient, newPeerId, estimateOffset, driverFrame, followAction, readyCount, sheetParts, type ClockSample, type LiveMsg, type LiveStatus, type Peer, type Ready } from "../lib/live.js";
 import { personColor } from "./Avatar.js";
 
 // Live sessions in React, shared by the desktop app and the client viewer.
@@ -21,6 +21,8 @@ export interface LiveOptions {
   shot: string | null;
   fps: number;
   pstate: PlayerState | null;
+  /** What a session you lead is about: everyone fetches these items' copies first. */
+  items: string[];
   /** The driver moved to another version: open it. */
   onFollow: (shot: string | null, media: string) => void;
 }
@@ -33,6 +35,10 @@ export interface Live {
   following: boolean;
   driver: Peer | null;
   asks: Peer[];
+  /** The session's items (media ids), whoever leads. Empty outside a session. */
+  items: string[];
+  /** Say how much of the session this computer can play now. */
+  report(r: Ready | null): void;
   start(): void;
   join(): void;
   leave(): void;
@@ -58,19 +64,21 @@ export function useLive(o: LiveOptions): Live {
   const [pointers, setPointers] = useState<Map<string, { media: string; x: number; y: number }>>(new Map());
   const [strokes, setStrokes] = useState<Map<string, { media: string; stroke: Stroke }>>(new Map());
   const [sheets, setSheets] = useState<Map<string, { media: string; strokes: Stroke[] }>>(new Map());
+  const [mine, setMine] = useState<Ready | null>(null);
   const client = useRef<LiveClient | null>(null);
   const last = useRef<Extract<LiveMsg, { t: "state" }> | null>(null);
   const clock = useRef<ClockSample[]>([]);
   const offset = useRef(0);
   const opts = useRef(o);
   opts.current = o;
-  const st = useRef({ session, driving });
-  st.current = { session, driving };
+  const st = useRef({ session, driving, mine });
+  st.current = { session, driving, mine };
 
   const send = useCallback((m: LiveMsg) => client.current?.send(m), []);
   const here = useCallback(() => {
-    const { name, app, media } = opts.current;
-    send({ t: "here", peer: me, name: name || "Someone", color: personColor(me), app, session: st.current.session, driving: st.current.driving, media });
+    const { name, app, media, items } = opts.current;
+    const { session, driving, mine } = st.current;
+    send({ t: "here", peer: me, name: name || "Someone", color: personColor(me), app, session, driving, media, items: driving ? items : undefined, ready: session && mine ? mine : undefined });
   }, [me, send]);
 
   const driverPeer = useMemo(() => [...peers.values()].find((p) => p.driving && p.session) ?? null, [peers]);
@@ -129,7 +137,10 @@ export function useLive(o: LiveOptions): Live {
         case "sheet":
           setSheets((prev) => {
             const next = new Map(prev);
-            if (Array.isArray(m.strokes) && m.strokes.length) next.set(m.peer, { media: m.media, strokes: m.strokes.slice(0, 500) });
+            const had = prev.get(m.peer);
+            const before = m.from && had?.media === m.media ? had.strokes.slice(0, m.from) : [];
+            const strokes = Array.isArray(m.strokes) ? [...before, ...m.strokes].slice(0, 500) : [];
+            if (strokes.length) next.set(m.peer, { media: m.media, strokes });
             else next.delete(m.peer);
             return next;
           });
@@ -189,7 +200,9 @@ export function useLive(o: LiveOptions): Live {
     };
   }, [o.roomKey, o.service, onMsg, here, me]);
 
-  useEffect(() => here(), [session, driving, o.media, o.name, here]);
+  // Said again on every beat too, which is often enough for how far a download is.
+  const itemKey = o.items.join();
+  useEffect(() => here(), [session, driving, o.media, o.name, itemKey, mine?.have, mine?.of, here]);
 
   // Driving: tell everyone where we are on every change, and every second while playing.
   const sendState = useCallback(() => {
@@ -277,11 +290,18 @@ export function useLive(o: LiveOptions): Live {
     throttle.current = now;
     send({ t: "stroke", peer: me, media: o.media, stroke: s });
   };
-  const sheet = (list: Stroke[]) => session && o.media && send({ t: "sheet", peer: me, media: o.media, strokes: list });
+  const sheet = (list: Stroke[]) => {
+    if (!session || !o.media) return;
+    for (const part of sheetParts(list)) send({ t: "sheet", peer: me, media: o.media, ...part });
+  };
   const clearLive = () => session && o.media && send({ t: "stroke", peer: me, media: o.media, stroke: null });
 
   const list = [...peers.values()];
   const inSession = list.filter((p) => session && p.session === session);
+  const leaderItems = driverPeer?.session === session ? driverPeer?.items : undefined;
+  const itemsNow = !session ? "" : driving ? itemKey : leaderItems ? leaderItems.join() : o.media ?? "";
+  const items = useMemo(() => itemsNow.split(",").filter(Boolean), [itemsNow]);
+  const report = useCallback((r: Ready | null) => setMine((m) => (m?.have === r?.have && m?.of === r?.of && m?.pct === r?.pct ? m : r)), []);
   const overlay = session
     ? {
         layers: [
@@ -294,11 +314,23 @@ export function useLive(o: LiveOptions): Live {
     : undefined;
 
   const askers = asks.map((a) => peers.get(a)).filter((p): p is Peer => !!p);
+  const count = readyCount([{ name: "You", ready: mine ?? undefined }, ...inSession]);
+  const readiness = inSession.length > 0 && count.of > 1 && (
+    <span className="live-ready" data-testid="live-ready" title={count.waiting.length ? `Still getting the review copies: ${count.waiting.join(", ")}. You can start anyway; they catch up.` : "Everyone has the review copies."}>
+      {count.ready === count.of ? "Everyone's ready" : `${count.ready} of ${count.of} ready`}
+    </span>
+  );
+  const getting = mine && mine.have < mine.of && (
+    <span className="live-ready" data-testid="live-getting">
+      {mine.of > 1 ? `Getting the review copies, ${mine.have} of ${mine.of}` : "Getting the review copy"} ({Math.round(mine.pct * 100)}%)
+    </span>
+  );
   let banner: React.ReactNode = null;
   if (driving) {
     banner = (
       <div className="live-banner is-driving" data-testid="live-banner">
         <span className="live-dot" /> You're leading the review{inSession.length ? ` · ${inSession.map((p) => p.name).join(", ")} following` : " · waiting for people to join"}
+        {readiness}
         {askers.map((p) => (
           <button key={p.peer} className="link" onClick={() => give(p.peer)}>
             Hand over to {p.name}
@@ -313,6 +345,8 @@ export function useLive(o: LiveOptions): Live {
     banner = (
       <div className="live-banner" data-testid="live-banner">
         <span className="live-dot" /> Following {driverPeer?.name ?? "the session"}
+        {getting}
+        {readiness}
         <button className="link" onClick={ask}>
           Ask to lead
         </button>
@@ -332,5 +366,5 @@ export function useLive(o: LiveOptions): Live {
     );
   }
 
-  return { status, peers: list, session, driving, following, driver: driverPeer, asks: askers, start, join, leave, end, ask, give, pointer, drawing, sheet, clearLive, overlay, banner };
+  return { status, peers: list, session, driving, following, driver: driverPeer, asks: askers, items, report, start, join, leave, end, ask, give, pointer, drawing, sheet, clearLive, overlay, banner };
 }

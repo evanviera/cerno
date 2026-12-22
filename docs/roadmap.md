@@ -39,7 +39,7 @@ Tick items as they land. Design and reasons: `docs/plan.md`.
 - [x] Live rooms on the review service, sealed messages, nothing kept
 - [x] Driver and followers, clock sync (best of five pings), nudge up to 3% or jump
 - [x] Laser pointer, live strokes, ask for and hand over control
-- [ ] "3 of 4 ready" check, and fetching the session's review copies first
+- [x] "3 of 4 ready" check, and fetching the session's review copies first
 
 ## 0.4 Client links
 

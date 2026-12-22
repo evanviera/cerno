@@ -149,6 +149,7 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
     shot: shot?.key ?? null,
     fps: p?.fps ?? 24,
     pstate,
+    items: item ? [item.id] : [],
     onFollow: (_s, m) => {
       const it = manifest.items.find((i) => i.id === m);
       if (!it) return;
@@ -156,6 +157,13 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
       setMediaId(m);
     }
   });
+
+  // In a session: this browser is ready once the version on screen is open.
+  const inSession = !!live.session;
+  const loaded = !media.loading && !media.error && !!(media.player || media.still);
+  const got = item ? link.progress[fileName(item.id, meta?.kind === "image" ? "still.jpg" : "review.mp4")] : undefined;
+  const { report } = live;
+  useEffect(() => report(inSession ? { have: loaded ? 1 : 0, of: 1, pct: loaded ? 1 : Math.round((got ?? 0) * 100) / 100 } : null), [report, inSession, loaded, got]);
 
   const frame = pstate?.frame ?? 0;
   const notes = useMemo(() => (item ? state.notes.get(item.id) ?? [] : []), [state, item]);
@@ -266,9 +274,6 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
     }
     return false;
   });
-
-  const reviewFile = item ? fileName(item.id, meta?.kind === "image" ? "still.jpg" : "review.mp4") : "";
-  const got = link.progress[reviewFile];
 
   return (
     <div className="project is-client" style={{ gridTemplateColumns: `${shots.length > 1 ? "248px" : "0"} 1fr 320px` }}>

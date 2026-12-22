@@ -26,7 +26,8 @@ import { useKeymap } from "./Shortcuts.js";
 import { ListDialog } from "./ListDialog.js";
 import { useCorrections } from "./useCorrections.js";
 import { useLive } from "./useLive.js";
-import { serviceUrl } from "../lib/live.js";
+import { useSessionCopies } from "./useSessionCopies.js";
+import { serviceUrl, sessionItems } from "../lib/live.js";
 import { SessionControls } from "./SessionControls.js";
 import { ShareDialog } from "./ShareDialog.js";
 import { useShares } from "./useShares.js";
@@ -191,12 +192,14 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
     shot: shot?.key ?? null,
     fps: media.player?.fps ?? 24,
     pstate,
+    items: sessionItems(list?.items, item?.id || null),
     onFollow: (s, m) => {
       const hit = findMedia(shots, m);
       setShotKey(hit?.shot.key ?? s);
       setMediaId(m);
     }
   });
+  useSessionCopies(backend, project, live, item?.id || null);
   const flash = (t: string) => {
     setToast(t);
     window.setTimeout(() => setToast((c) => (c === t ? null : c)), 2600);
@@ -336,6 +339,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
       <Viewer
         media={media}
         meta={meta}
+        poster={poster(item)}
         state={pstate}
         notes={notes}
         activeNote={activeNote}
