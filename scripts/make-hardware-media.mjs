@@ -45,7 +45,7 @@ const encoders = execFileSync(ff, ["-hide_banner", "-encoders"], { encoding: "ut
 const h264 = ["h264_videotoolbox", "h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "libx264"].find((e) => {
   if (!encoders.includes(` ${e} `)) return false;
   try {
-    execFileSync(ff, ["-hide_banner", "-loglevel", "quiet", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "320x240", "-i", "-", "-frames:v", "1", "-c:v", e, "-f", "null", "-"], {
+    execFileSync(ff, ["-hide_banner", "-loglevel", "quiet", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "320x240", "-i", "pipe:0", "-frames:v", "1", "-c:v", e, "-f", "null", "-"], {
       input: Buffer.alloc(320 * 240 * 1.5, 128),
       stdio: ["pipe", "ignore", "ignore"]
     });
