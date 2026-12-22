@@ -170,3 +170,32 @@ test("a client reviews from a link, and answers come back", async ({ page, brows
   // And the answer reaches the client.
   await expect(client.locator(".replies")).toContainText("Yes, in v004.", { timeout: 60_000 });
 });
+
+test("a link opens its frame once, copies as a web link, and says so when the folder isn't here", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const project = "project_00000000000000d1";
+  await page.addInitScript((id) => {
+    localStorage.setItem("cerno:mock:file:/demo/Lamplight shots:cerno-data/project.json", JSON.stringify({ format: 1, id, name: "Lamplight shots", live: "0".repeat(64) }));
+  }, project);
+  await openDemo(page);
+  const other = await page.evaluate(async () => {
+    const m = (await (await fetch("/demo/manifest.json")).json()) as { ids: Record<string, string> };
+    return m.ids["sh010/sh010_anim_v002.mov"];
+  });
+
+  await page.goto(`/?link=${encodeURIComponent(`cerno://open/${project}/${other}?frame=12`)}`);
+  await expect(page.getByTestId("frame-canvas").first()).toHaveAttribute("data-ready", "yes");
+  await frameIs(page, 12);
+  await expect(page.locator(".version.is-on")).toHaveText("v002");
+  // Stepping away and back doesn't jump to the link's frame again.
+  await page.keyboard.press("ArrowRight");
+  await frameIs(page, 13);
+
+  await page.getByTestId("more").click();
+  await page.getByRole("button", { name: "Copy link to this frame" }).click();
+  await expect(page.locator(".toast")).toHaveText("Link copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`https://forme.md/open/cerno/${project}/${other}?frame=13`);
+
+  await page.goto(`/?link=${encodeURIComponent("cerno://open/project_00000000000000ff/3f9c0a7e12b45d68?frame=1")}`);
+  await expect(page.getByRole("dialog", { name: "That review folder isn't here yet" })).toBeVisible();
+});

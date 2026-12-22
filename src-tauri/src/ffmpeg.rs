@@ -210,6 +210,9 @@ pub struct Probe {
     pub codec: String,
     pub timecode: Option<String>,
     pub has_audio: bool,
+    /// As ffprobe names them; the color space is empty when the file doesn't say.
+    pub pix_fmt: String,
+    pub color_space: String,
 }
 
 pub fn parse_rate(s: &str) -> Option<(u32, u32)> {
@@ -234,6 +237,8 @@ pub fn parse_probe(json: &Value) -> Option<Probe> {
         codec: v["codec_name"].as_str().unwrap_or_default().to_string(),
         timecode,
         has_audio: streams.iter().any(|s| s["codec_type"] == "audio"),
+        pix_fmt: v["pix_fmt"].as_str().unwrap_or_default().to_string(),
+        color_space: v["color_space"].as_str().filter(|c| *c != "unknown").unwrap_or_default().to_string(),
     })
 }
 
@@ -244,6 +249,13 @@ pub fn probe(t: &Tools, file: &Path) -> Result<Probe, String> {
     }
     let json: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
     parse_probe(&json).ok_or_else(|| NO_PICTURE.into())
+}
+
+/// The color space the first frame itself carries, if it says (a file and its frames can disagree).
+pub fn frame_color(t: &Tools, file: &Path) -> Option<String> {
+    let out = command(&t.ffprobe).args(["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_entries", "frame=color_space", "-of", "default=nw=1:nk=1"]).arg(file).output().ok()?;
+    let said = String::from_utf8_lossy(&out.stdout).lines().next()?.trim().to_string();
+    (!said.is_empty() && said != "unknown").then_some(said)
 }
 
 /// Exact frame count of a made file (reads the packets, decodes nothing).

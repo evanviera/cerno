@@ -130,7 +130,7 @@ fn pairing_notes_and_cards() {
 
 #[test]
 fn media_urls_and_links() {
-    let root = "/Users/me/Drive/Two Embers";
+    let root = "/Users/me/Drive/Lamplight";
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(root);
     let (r, id, file) = parse_media_path(&format!("/{b64}%2F0123456789abcdef%2Freview.mp4")).unwrap();
     assert_eq!(r, Path::new(root));

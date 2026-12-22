@@ -6,10 +6,11 @@
 //! the work. Copies made before every item had a scrub copy get one later,
 //! from their review copy (`add_scrub`).
 
+use crate::color::{self, To};
 use crate::ffmpeg::{self, Tools};
 use crate::hash;
 use crate::store::{self, DATA};
-use crate::upgrade::{add_scrub, add_wave, write_wave};
+use crate::upgrade::{add_scrub, add_wave, fix_color, write_wave};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashSet, VecDeque};
@@ -111,9 +112,9 @@ fn key(root: &Path, job: &Job) -> String {
     }
 }
 
-/// Jobs that add to copies that already play: a scrub copy, a waveform.
+/// Jobs on copies that already play: a scrub copy, a waveform, or color put right.
 pub fn is_upgrade(kind: &str) -> bool {
-    kind == "scrub" || kind == "wave"
+    matches!(kind, "scrub" | "wave" | "color")
 }
 
 /// Where a new job goes: upgrades wait at the back; anything else goes
@@ -278,9 +279,19 @@ pub(crate) fn make(w: &Work, device: &str, send: &dyn Fn(Progress)) -> Result<bo
             false
         }));
     }
+    if w.job.kind == "color" {
+        return fix_color(w, device);
+    }
     if dir.join("meta.json").exists() {
         return Ok(true);
     }
+    make_copies(w, device, send)
+}
+
+/// The copies themselves, whether or not there are some already.
+pub(crate) fn make_copies(w: &Work, device: &str, send: &dyn Fn(Progress)) -> Result<bool, String> {
+    let id = &w.job.id;
+    let dir = dir_of(&w.root, id);
     let own = format!("claim-{}.json", &device[..16]);
     if let Some(by) = claimed_by(&dir, &own, now_ms()) {
         send(Progress { id: id.clone(), state: "claimed", by: Some(by), ..Default::default() });
@@ -318,6 +329,7 @@ pub(crate) fn make(w: &Work, device: &str, send: &dyn Fn(Progress)) -> Result<bo
         }
     }
     meta["encoder"] = json!(format!("{} (ffmpeg {})", t.encoder.name(), t.version));
+    meta["color"] = json!(color::RIGHT);
     meta["app"] = json!(format!("cerno {}", env!("CARGO_PKG_VERSION")));
     meta["madeAt"] = json!(now_ms());
     store::write_atomic(&dir.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap().as_bytes())?;
@@ -333,13 +345,13 @@ pub(crate) fn finish(dir: &Path, names: &[&str]) -> Result<(), String> {
 
 /// The scale that makes square pixels, an even size, and at most `max` wide.
 /// The height comes from the display shape (`iw*sar`), so anamorphic sources
-/// (HDV's 1440x1080) aren't squashed.
-fn fit(max: u32) -> String {
-    fit_with(max, "lanczos")
+/// (HDV's 1440x1080) aren't squashed. `from` is the source's color (color.rs).
+fn fit(max: u32, from: &str, to: To) -> String {
+    fit_with(max, "lanczos", from, to)
 }
 
-pub(crate) fn fit_with(max: u32, flags: &str) -> String {
-    format!("scale=w=trunc(min({max}\\,iw*sar)/2)*2:h=trunc(ow*ih/(iw*sar)/2)*2:flags={flags},setsar=1")
+pub(crate) fn fit_with(max: u32, flags: &str, from: &str, to: To) -> String {
+    format!("scale=w=trunc(min({max}\\,iw*sar)/2)*2:h=trunc(ow*ih/(iw*sar)/2)*2:flags={flags}:{},setsar=1", color::convert(from, to))
 }
 
 fn make_still(t: &Tools, src: &Path, dir: &Path) -> Result<serde_json::Value, String> {
@@ -347,11 +359,12 @@ fn make_still(t: &Tools, src: &Path, dir: &Path) -> Result<serde_json::Value, St
         let args = vec!["-i".into(), s(src), "-frames:v".into(), "1".into(), "-vf".into(), vf, "-q:v".into(), q.into(), "-c:v".into(), "mjpeg".into(), "-f".into(), "image2".into(), "-update".into(), "1".into(), s(&out)];
         ffmpeg::run(t, &args, |_| {})
     };
-    let made = still(format!("{},format=yuvj444p", fit(2560)), part(dir, "still.jpg"), "2");
+    let from = ffmpeg::probe(t, src).map(|p| color::matrix(&p)).unwrap_or("auto");
+    let made = still(format!("{},format=yuvj444p", fit(2560, from, To::Jpeg)), part(dir, "still.jpg"), "2");
     #[cfg(target_os = "macos")]
     let made = made.or_else(|_| sips(src, &part(dir, "still.jpg")));
     made?;
-    still(format!("{},format=yuvj420p", fit(480)), part(dir, "poster.jpg"), "3").or_else(|_| fs::copy(part(dir, "still.jpg"), part(dir, "poster.jpg")).map(|_| ()).map_err(|e| e.to_string()))?;
+    still(format!("{},format=yuvj420p", fit(480, from, To::Jpeg)), part(dir, "poster.jpg"), "3").or_else(|_| fs::copy(part(dir, "still.jpg"), part(dir, "poster.jpg")).map(|_| ()).map_err(|e| e.to_string()))?;
     let p = ffmpeg::probe(t, &part(dir, "still.jpg"))?;
     finish(dir, &["still.jpg", "poster.jpg"])?;
     Ok(json!({ "frames": 1, "fps": [24, 1], "width": p.width, "height": p.height, "hasAudio": false, "codec": ffmpeg::probe(t, src).map(|x| x.codec).unwrap_or_default() }))
@@ -432,7 +445,8 @@ fn make_movie(t: &Tools, w: &Work, sources: &[PathBuf], dir: &Path, id: &str, se
     let expected = probe.frames.max(1) as f64;
     let (rw, rh) = review_size(probe.width, probe.height);
     let sw = scrub_width(expected / fps).min(rw);
-    let graph = format!("[0:v]{pre}split=2[a][b];[a]{},format=yuv420p[r];[b]{},format=yuv420p[s]", fit(1920), fit_with(sw, "bilinear"));
+    let from = color::matrix(&probe);
+    let graph = format!("[0:v]{pre}split=2[a][b];[a]{},format=yuv420p[r];[b]{},format=yuv420p[s]", fit(1920, from, To::Movie), fit_with(sw, "bilinear", from, To::Movie));
     let mut args = input;
     args.extend(["-filter_complex".into(), graph, "-map".into(), "[r]".into()]);
     let audio = ["-c:a", "aac", "-b:a", "192k", "-ac", "2"].map(String::from);
@@ -441,10 +455,12 @@ fn make_movie(t: &Tools, w: &Work, sources: &[PathBuf], dir: &Path, id: &str, se
         args.extend(audio.iter().cloned());
     }
     args.extend(t.encoder.review_args(ffmpeg::review_kbps(rw, rh, fps)));
-    args.extend(["-r", &rate, "-fps_mode", "cfr", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-movflags", "+faststart", "-f", "mp4"].iter().map(|x| x.to_string()));
+    args.extend(color::TAGS.map(String::from));
+    args.extend(["-r", &rate, "-fps_mode", "cfr", "-movflags", "+faststart", "-f", "mp4"].iter().map(|x| x.to_string()));
     args.push(s(&part(dir, "review.mp4")));
     args.extend(["-map".into(), "[s]".into(), "-an".into()]);
     args.extend(t.encoder.scrub_args(ffmpeg::scrub_kbps(sw, scrub_height(sw, rw, rh), fps)));
+    args.extend(color::TAGS.map(String::from));
     args.extend(["-r", &rate, "-fps_mode", "cfr", "-movflags", "+faststart", "-f", "mp4"].iter().map(|x| x.to_string()));
     args.push(s(&part(dir, "scrub.mp4")));
     // The sound on its own as well, so a long cut can stream it (the player
@@ -469,7 +485,8 @@ fn make_movie(t: &Tools, w: &Work, sources: &[PathBuf], dir: &Path, id: &str, se
     let frames = ffmpeg::count_frames(t, &part(dir, "review.mp4"))?;
     let review = ffmpeg::probe(t, &part(dir, "review.mp4"))?;
     let seconds = |frame: f64| frame * probe.fps.1 as f64 / probe.fps.0 as f64;
-    let poster = vec!["-ss".into(), format!("{:.3}", seconds((frames as f64 * 0.1).floor())), "-i".into(), s(&part(dir, "review.mp4")), "-frames:v".into(), "1".into(), "-vf".into(), "scale=480:-2,format=yuvj420p".into(), "-q:v".into(), "3".into(), "-c:v".into(), "mjpeg".into(), "-f".into(), "image2".into(), "-update".into(), "1".into(), s(&part(dir, "poster.jpg"))];
+    let jpeg = color::convert(color::RIGHT, To::Jpeg);
+    let poster = vec!["-ss".into(), format!("{:.3}", seconds((frames as f64 * 0.1).floor())), "-i".into(), s(&part(dir, "review.mp4")), "-frames:v".into(), "1".into(), "-vf".into(), format!("scale=480:-2:{jpeg},format=yuvj420p"), "-q:v".into(), "3".into(), "-c:v".into(), "mjpeg".into(), "-f".into(), "image2".into(), "-update".into(), "1".into(), s(&part(dir, "poster.jpg"))];
     ffmpeg::run(t, &poster, |_| {})?;
     // 20 frames spread over the item, each found by seeking (a feature has
     // hundreds of thousands of frames; reading them all would take minutes).
@@ -478,7 +495,7 @@ fn make_movie(t: &Tools, w: &Work, sources: &[PathBuf], dir: &Path, id: &str, se
     for (i, frame) in strip_frames(frames).into_iter().enumerate() {
         let at = seconds(frame as f64);
         strip.extend(["-ss".into(), format!("{at:.3}"), "-i".into(), s(&part(dir, "review.mp4"))]);
-        graph.push_str(&format!("[{i}:v]scale=160:-2,setsar=1[t{i}];"));
+        graph.push_str(&format!("[{i}:v]scale=160:-2:{jpeg},setsar=1,format=yuvj420p[t{i}];"));
     }
     graph.push_str(&(0..20).map(|i| format!("[t{i}]")).collect::<String>());
     graph.push_str("hstack=inputs=20,format=yuvj420p[out]");

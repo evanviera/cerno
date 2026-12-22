@@ -147,9 +147,9 @@ test("one click saves a PDF summary, and the drawn frames as a ZIP", async ({ pa
     return { name: dl.suggestedFilename(), head: readFileSync(path).subarray(0, 8).toString("latin1") };
   };
   const pdf = await save("export-pdf");
-  expect(pdf.name).toBe("Two Embers shots review.pdf");
+  expect(pdf.name).toBe("Lamplight shots review.pdf");
   expect(pdf.head.startsWith("%PDF-1.4")).toBe(true);
   const frames = await save("export-frames");
-  expect(frames.name).toBe("Two Embers shots frames.zip");
+  expect(frames.name).toBe("Lamplight shots frames.zip");
   expect(frames.head.startsWith("PK")).toBe(true);
 });

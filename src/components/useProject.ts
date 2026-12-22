@@ -180,6 +180,13 @@ export function useProject(backend: Backend, root: string, secret: string, name:
         asked.current.add(`scrub:${id}`);
         jobs.push({ id, kind: "scrub", paths: d.paths, size: d.size });
       });
+      // Copies made before 0.4 could have the wrong color: a computer with the original checks.
+      drafts.forEach((d, i) => {
+        const id = got[i];
+        if (!id || !have[id] || have[id].color || !d.local || asked.current.has(`color:${id}`)) return;
+        asked.current.add(`color:${id}`);
+        jobs.push({ id, kind: "color", paths: d.paths, size: d.size });
+      });
       if (jobs.length) await backend.makeProxies(root, jobs.map(({ size: _s, ...j }) => j), nameRef.current);
       window.clearTimeout(settleTimer.current);
       if (settling) settleTimer.current = window.setTimeout(() => void rescanRef.current(), SETTLE_MS);

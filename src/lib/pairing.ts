@@ -38,13 +38,48 @@ export function atriumChannels(cardText: string | null): AtriumTarget[] {
   }
 }
 
-export function limnVaults(cardText: string | null): { id: string; name: string; path: string }[] {
+/** A place in Limn a card can go. */
+export interface LimnTarget {
+  /** The vault's id on Limn's card; "" until Limn gives it one. */
+  vault: string;
+  vaultName: string;
+  path: string;
+  /** "" for the vault's first board, when Limn hasn't listed its boards yet. */
+  board: string;
+  boardName: string;
+}
+
+/** Limn's boards on this computer, a vault at a time. "old" when Limn is too old to make cards from notes. */
+export function limnTargets(cardText: string | null): LimnTarget[] | "old" {
   try {
-    const card = JSON.parse(cardText ?? "{}") as { vaults?: { id: string; name: string; path: string }[] };
-    return (card.vaults ?? []).filter((v) => v.id && v.path);
+    const card = JSON.parse(cardText ?? "{}") as { vaults?: { id?: string; name?: string; path?: string; boards?: { id: string; name: string }[] }[] };
+    const vaults = (card.vaults ?? []).filter((v) => v && typeof v.path === "string" && v.path);
+    if (vaults.length && !vaults.some((v) => Array.isArray(v.boards))) return "old";
+    return vaults.flatMap((v) => {
+      const at = { vault: v.id ?? "", vaultName: v.name || v.path!.split(/[\\/]/).filter(Boolean).pop() || v.path!, path: v.path! };
+      return (v.boards ?? [{ id: "", name: "First board" }]).map((b) => ({ ...at, board: b.id, boardName: b.name }));
+    });
   } catch {
     return [];
   }
+}
+
+/** A note asking Limn for a card. Limn checks it, makes the card and clears the note. */
+export function limnNote(to: LimnTarget, o: { shot: string; label: string; text: string; frame: number; image?: string; link: string; by: { name: string; email?: string } }) {
+  return {
+    format: 1,
+    from: "cerno",
+    event: "card",
+    vault: to.vault,
+    path: to.path,
+    board: to.board || undefined,
+    title: `${o.shot} ${o.label}, frame ${o.frame + 1}: ${o.text.split("\n")[0].slice(0, 80) || "drawing"}`,
+    text: o.text,
+    image: o.image,
+    link: o.link,
+    by: o.by,
+    at: Date.now()
+  };
 }
 
 export function locusBoards(cardText: string | null): { id: string; name: string; path: string }[] {
@@ -66,7 +101,10 @@ export interface CernoNote {
   channel: string;
   /** link: "look at this frame"; approved; share: a client link; client-note: a client left notes. */
   event: "link" | "approved" | "share" | "client-note";
+  /** The version it's about; for a client link, its first item. */
   media?: string;
+  /** How many more versions a client link holds. */
+  more?: number;
   frame?: number;
   url?: string;
   link?: string;
@@ -77,6 +115,21 @@ export interface CernoNote {
 /** cerno://open/<project>/<media>?frame=<n> (frame 0-based in the link, shown +1). */
 export function cernoLink(project: string, media: string, frame?: number): string {
   return `cerno://open/${project}/${media}${frame !== undefined ? `?frame=${frame}` : ""}`;
+}
+
+/** The same as a web link, for messages, cards and email: forme.md opens the app from it. */
+export function webLink(project: string, media: string, frame?: number): string {
+  return `https://forme.md/open/cerno/${project}/${media}${frame ? `?frame=${frame}` : ""}`;
+}
+
+/** Where a project is on this computer: folders opened lately, then everything on Cerno's card. */
+export function projectPaths(id: string, cardText: string | null): string[] {
+  try {
+    const card = JSON.parse(cardText ?? "{}") as Partial<CernoCard>;
+    return (card.projects ?? []).filter((p) => p?.id === id && typeof p.path === "string").map((p) => p.path);
+  } catch {
+    return [];
+  }
 }
 
 export function parseCernoLink(url: string): { project: string; media: string; frame: number } | null {

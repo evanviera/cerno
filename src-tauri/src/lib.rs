@@ -4,6 +4,7 @@
 //! ffmpeg, serves them to the player, and talks to other Forme apps.
 
 mod check;
+mod color;
 mod copies;
 mod ffmpeg;
 mod hash;
@@ -18,6 +19,8 @@ mod watch;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_color;
 
 use base64::Engine;
 use serde::Serialize;

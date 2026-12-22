@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MediaItem, MediaMeta, Shot } from "../../src/types";
-import { Eta, etaLabel, isSource, needsCheck, splitReviewable } from "../../src/lib/reviewable.js";
+import { Eta, etaLabel, isSource, needsCheck, newCopies, splitReviewable } from "../../src/lib/reviewable.js";
 import { parseJump } from "../../src/lib/jump.js";
 import { clampPan, FIT, step, zoomAt } from "../../src/lib/zoom.js";
 
@@ -21,6 +21,11 @@ describe("the file review copies were made from", () => {
     expect(isSource(d, from({}))).toBe(true);
     expect(isSource(d, from({}, 500))).toBe(false);
   });
+});
+
+it("counts only new copies as waiting, not work on ones that already play", () => {
+  const queue = ["video", "scrub", "wave", "color", "sequence"].map((kind, i) => ({ id: String(i), kind }));
+  expect(newCopies(queue).map((j) => j.id)).toEqual(["0", "4"]);
 });
 
 describe("only reviewable files are listed", () => {

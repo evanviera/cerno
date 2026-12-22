@@ -1,11 +1,12 @@
 import { rangeSource, type ByteSource } from "./player/bytes.js";
+import type { Upgrade } from "./lib/reviewable";
 import type { AppConfig, FileEntry, MediaCheck, MediaKind, ProxyProgress, QueuedJob } from "./types";
 import { mockBackend } from "./lib/mockBackend.js";
 
 export interface ProxyJob {
   id: string;
-  /** "scrub": add a scrub copy to copies made without one (from the review copy). "wave": add a waveform. */
-  kind: MediaKind | "scrub" | "wave";
+  /** "scrub": add a scrub copy to copies made without one (from the review copy). "wave": add a waveform. "color": check older copies' color, and make them again if it could be off. */
+  kind: MediaKind | Upgrade;
   paths: string[];
   /** Frame rate for an image sequence (asked once; movies carry their own). */
   fps?: [number, number];

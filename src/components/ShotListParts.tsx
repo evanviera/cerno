@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { LeftOut, MediaItem, ProxyProgress, QueuedJob, Shot } from "../types";
 import type { Maybe } from "../lib/versions";
-import { etaLabel } from "../lib/reviewable.js";
+import { etaLabel, newCopies } from "../lib/reviewable.js";
 
 // The shot list's preparing line, each row's note, and the files left out.
 
@@ -23,7 +23,7 @@ export function prepOf(item: MediaItem, progress: ProxyProgress | undefined, rea
   if (progress?.state === "claimed") return { text: `Being prepared on ${progress.by ?? "another computer"}` };
   if (progress?.state === "failed") return { text: "Couldn't prepare" };
   if (progress?.state === "offline") return { text: "Online only" };
-  const at = queue.filter((j) => j.kind !== "scrub").findIndex((j) => j.id === item.id);
+  const at = newCopies(queue).findIndex((j) => j.id === item.id);
   if (at >= 0) {
     return { text: at === 0 ? "Up next" : `In line · ${at + (busy ? 1 : 0)} ahead` };
   }
@@ -42,7 +42,7 @@ export function PrepBar({ pct }: { pct: number }) {
 /** "Preparing sh040_comp_v001 · 42% · about 3 min left", and how many wait behind it. */
 export function PrepHeader({ shots, progress, queue, checking, onPick }: { shots: Shot[]; progress: Record<string, ProxyProgress>; queue: QueuedJob[]; checking: number; onPick: (shot: Shot, item: MediaItem) => void }) {
   const making = Object.values(progress).find((p) => p.state === "making");
-  const waiting = queue.filter((j) => j.kind !== "scrub").length;
+  const waiting = newCopies(queue).length;
   if (!making && !waiting && !checking) return null;
   let hit: { shot: Shot; item: MediaItem } | null = null;
   if (making)

@@ -1,4 +1,4 @@
-import type { LeftOut, MediaCheck, MediaItem, MediaMeta, ProxyProgress, Shot } from "../types";
+import type { LeftOut, MediaCheck, MediaItem, MediaMeta, ProxyProgress, QueuedJob, Shot } from "../types";
 
 // Only files that can be reviewed are listed. A movie is checked for a
 // picture before it shows up (sound-only MXF tracks and .mov stems, and files
@@ -61,6 +61,14 @@ export function isSource(d: { paths: string[]; size: number; mtime: number }, me
   const s = meta.source;
   if (s.path !== d.paths[0] || s.size !== d.size) return false;
   return s.mtime !== undefined ? Math.abs(s.mtime - d.mtime) < SAME_DATE_MS : d.mtime <= meta.madeAt;
+}
+
+/** Work on copies that already play: adding a scrub copy or a waveform, or putting their color right. */
+export type Upgrade = "scrub" | "wave" | "color";
+
+/** What's in line that someone is waiting for: not upgrades. */
+export function newCopies(queue: QueuedJob[]): QueuedJob[] {
+  return queue.filter((j) => !["scrub", "wave", "color"].includes(j.kind));
 }
 
 export interface Split {

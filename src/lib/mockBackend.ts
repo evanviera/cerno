@@ -7,7 +7,7 @@ import { extraFiles, extraIds, mockChecks, mockCloud, mockMaker, tellApart } fro
 // public/demo/ (made by scripts/make-demo-media.mjs) is the review folder,
 // and everything the app writes goes to localStorage.
 
-export const DEMO_ROOT = "/demo/Two Embers shots";
+export const DEMO_ROOT = "/demo/Lamplight shots";
 const KEY = "cerno:mock:";
 
 interface Manifest {
@@ -107,7 +107,7 @@ export function mockBackend(): Backend {
     },
     async makeProxies(_root, jobs) {
       // The demo's proxies are already made; the "pending" scenario's go through a pretend maker.
-      maker.add(jobs.filter((j) => j.kind !== "scrub"));
+      maker.add(jobs.filter((j) => j.kind !== "scrub" && j.kind !== "color"));
     },
     async prioritize(_root, id) {
       return maker.prioritize(id);
@@ -165,7 +165,8 @@ export function mockBackend(): Backend {
       window.open(url, "_blank");
     },
     async takeLink() {
-      return null;
+      // `?link=cerno://open/…` stands in for the system handing the app a link.
+      return new URLSearchParams(location.search).get("link");
     },
     async notify(title, body) {
       // Tests read these; the browser build shows nothing.

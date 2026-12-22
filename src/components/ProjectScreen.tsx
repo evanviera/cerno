@@ -80,18 +80,21 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   lastItem.current = item?.id || null;
   const meta = item?.id ? metas[item.id] ?? null : null;
 
-  // Open a cerno:// link once the shots are known.
+  // Open a cerno:// link once the shots are known, once: a later change in the folder never pulls you back.
+  const followed = useRef<typeof link>(null);
+  const landed = useRef<typeof link>(null);
   useEffect(() => {
-    if (!link) return;
+    if (!link || followed.current === link) return;
     const hit = findMedia(shots, link.media);
     if (hit) {
+      followed.current = link;
       setShotKey(hit.shot.key);
       setMediaId(hit.item.id);
     }
   }, [link, shots]);
 
   const loader: MediaLoader | null = useMemo(
-    () => (item?.id && meta ? { key: item.id, meta, bytes: (f) => backend.readMedia(root, item.id, f), source: (f) => backend.mediaSource(root, item.id, f), streamUrl: (f) => backend.mediaUrl(root, item.id, f), imageUrl: async (f) => backend.mediaUrl(root, item.id, f) } : null),
+    () => (item?.id && meta ? { key: `${item.id} ${meta.madeAt}`, meta, bytes: (f) => backend.readMedia(root, item.id, f), source: (f) => backend.mediaSource(root, item.id, f), streamUrl: (f) => backend.mediaUrl(root, item.id, f), imageUrl: async (f) => backend.mediaUrl(root, item.id, f) } : null),
     [backend, root, item?.id, meta]
   );
   const media = useMedia(loader);
@@ -100,7 +103,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const otherLabel = otherHit && otherHit.shot.key !== shot?.key ? `${otherHit.shot.name} ${otherHit.item.label}` : otherItem?.label ?? "";
   const otherMeta = otherItem ? metas[otherItem.id] ?? null : null;
   const otherLoader: MediaLoader | null = useMemo(
-    () => (otherItem && otherMeta ? { key: `cmp:${otherItem.id}`, meta: { ...otherMeta, hasAudio: false }, bytes: (f) => backend.readMedia(root, otherItem.id, f), source: (f) => backend.mediaSource(root, otherItem.id, f), imageUrl: async (f) => backend.mediaUrl(root, otherItem.id, f), maxFrames: 36, lean: true } : null),
+    () => (otherItem && otherMeta ? { key: `cmp:${otherItem.id} ${otherMeta.madeAt}`, meta: { ...otherMeta, hasAudio: false }, bytes: (f) => backend.readMedia(root, otherItem.id, f), source: (f) => backend.mediaSource(root, otherItem.id, f), imageUrl: async (f) => backend.mediaUrl(root, otherItem.id, f), maxFrames: 36, lean: true } : null),
     [backend, root, otherItem?.id, otherMeta]
   );
   const otherMedia = useMedia(otherLoader);
@@ -165,8 +168,19 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
 
+  // Copies made again while you're on them (their color put right) open where you were.
+  const lastAt = useRef({ id: "", frame: 0 });
   useEffect(() => {
-    if (link && media.player && item?.id === link.media) void media.player.seek(link.frame);
+    const { id, frame } = lastAt.current;
+    if (media.player && frame > 0 && id === item?.id) void media.player.seek(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [media.player]);
+  if (media.player && pstate && item?.id) lastAt.current = { id: item.id, frame: pstate.frame };
+
+  useEffect(() => {
+    if (!link || landed.current === link || !media.player || item?.id !== link.media) return;
+    landed.current = link;
+    void media.player.seek(link.frame);
   }, [link, media.player, item?.id]);
 
   const frame = pstate?.frame ?? 0;

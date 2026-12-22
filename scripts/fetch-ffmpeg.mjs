@@ -106,6 +106,11 @@ function checkShipped(ff) {
   const raw = execFileSync(ff, ["-hide_banner", "-loglevel", "error", "-f", "s16le", "-ar", "8000", "-ac", "1", "-i", "pipe:0", "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "4000", "-f", "s16le", "-"], { input: tone });
   if (raw.length < 4000) throw new Error(`The bundled ffmpeg made ${raw.length} bytes of sound for the waveform (expected about 8000).`);
   console.log("ffmpeg: waveform samples");
+  // Exactly the scaler options color::convert spells out: a picture in, a movie's color and a JPEG's color out.
+  const picture = Buffer.alloc(64 * 64 * 3, 90);
+  for (const vf of ["in_color_matrix=auto:out_color_matrix=bt709:out_range=tv,setsar=1,format=yuv420p,scale=w=32:h=32:in_color_matrix=bt709:out_color_matrix=bt601:out_range=pc", "in_color_matrix=auto:out_color_matrix=bt601:out_range=pc"])
+    execFileSync(ff, ["-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "64x64", "-r", "24", "-i", "pipe:0", "-frames:v", "1", "-vf", `scale=w=64:h=64:flags=bicubic:${vf},format=yuvj420p`, "-c:v", "mjpeg", "-f", "null", "-"], { input: picture, stdio: ["pipe", "inherit", "inherit"] });
+  console.log("ffmpeg: color conversion");
   if (triple.includes("apple-darwin") && process.arch === "arm64") {
     // Exactly what ffmpeg::works does: raw frames on stdin into VideoToolbox.
     const frame = Buffer.alloc((320 * 240 * 3) / 2, 128);

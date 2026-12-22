@@ -108,6 +108,6 @@ for (const [path, src] of stills) {
 }
 
 // A fixed project.json, so two browser windows (the live-session tests) share one project and live room.
-const project = { format: 1, id: "project_00000000demo0001", name: "Two Embers shots", live: createHash("sha256").update("cerno demo live room").digest("hex"), createdAt: 1766188800000 };
-writeFileSync(join(out, "manifest.json"), JSON.stringify({ name: "Two Embers shots", files, ids, project }, null, 2));
+const project = { format: 1, id: "project_00000000demo0001", name: "Lamplight shots", live: createHash("sha256").update("cerno demo live room").digest("hex"), createdAt: 1766188800000 };
+writeFileSync(join(out, "manifest.json"), JSON.stringify({ name: "Lamplight shots", files, ids, project }, null, 2));
 console.log("Demo project ready in public/demo/");

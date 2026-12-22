@@ -1,9 +1,10 @@
-//! Additions to review copies that already play: a scrub copy, a waveform, or
-//! the source's full hash, for copies made before Cerno made those. Each is
-//! made under a claim, and meta.json changes last.
+//! Changes to review copies that already play: a scrub copy, a waveform or
+//! the source's full hash, for copies made before Cerno made those, and color
+//! put right. Each is made under a claim, and meta.json changes last.
 
+use crate::color::{self, To};
 use crate::ffmpeg::{self, Tools};
-use crate::proxy::{claimed_by, dir_of, finish, fit_with, now_ms, part, s, scrub_height, scrub_width, Claim, Work};
+use crate::proxy::{claimed_by, dir_of, finish, fit_with, make_copies, now_ms, part, s, scrub_height, scrub_width, Claim, Job, Work};
 use crate::store;
 use serde_json::json;
 use std::fs;
@@ -56,8 +57,9 @@ pub(crate) fn add_scrub(w: &Work, device: &str) -> Result<bool, String> {
     let fps = if n > 0.0 && d > 0.0 { n / d } else { 24.0 };
     let (rw, rh) = (meta["width"].as_u64().unwrap_or(1920) as u32, meta["height"].as_u64().unwrap_or(1080) as u32);
     let sw = scrub_width(frames as f64 / fps).min(rw);
-    let mut args: Vec<String> = vec!["-i".into(), s(&review), "-map".into(), "0:v:0".into(), "-an".into(), "-vf".into(), format!("{},format=yuv420p", fit_with(sw, "bilinear"))];
+    let mut args: Vec<String> = vec!["-i".into(), s(&review), "-map".into(), "0:v:0".into(), "-an".into(), "-vf".into(), format!("{},format=yuv420p", fit_with(sw, "bilinear", color::RIGHT, To::Movie))];
     args.extend(t.encoder.scrub_args(ffmpeg::scrub_kbps(sw, scrub_height(sw, rw, rh), fps)));
+    args.extend(color::TAGS.map(String::from));
     // Frame for frame: the review copy is already constant-rate.
     args.extend(["-fps_mode", "passthrough", "-movflags", "+faststart", "-f", "mp4"].iter().map(|x| x.to_string()));
     args.push(s(&part(&dir, "scrub.mp4")));
@@ -103,4 +105,35 @@ pub(crate) fn add_wave(w: &Work, device: &str) -> Result<bool, String> {
     write_wave(t, &sound, &dir, seconds)?;
     change_meta(&dir, |m| m["wave"] = json!(true))?;
     Ok(true)
+}
+
+/// Copies made before 0.4 could have the wrong color (color.rs). A computer
+/// with the original on disk checks: right already, and meta.json says so;
+/// otherwise the copies are made again. Same frames, so notes still fit.
+pub(crate) fn fix_color(w: &Work, device: &str) -> Result<bool, String> {
+    let dir = dir_of(&w.root, &w.job.id);
+    let Ok(text) = fs::read_to_string(dir.join("meta.json")) else { return Ok(false) };
+    let meta: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if meta["color"] == json!(color::RIGHT) {
+        return Ok(true);
+    }
+    let own = format!("claim-{}.json", &device[..16]);
+    let source = store::safe_join(&w.root, &w.job.paths[0])?;
+    let on_disk = fs::metadata(&source).map(|m| !crate::scan::online_only(&m)).unwrap_or(false);
+    if !on_disk || claimed_by(&dir, &own, now_ms()).is_some() {
+        return Ok(false);
+    }
+    let kind = meta["kind"].as_str().unwrap_or("video").to_string();
+    if color::was_right(ffmpeg::tools()?, &source, &kind)? {
+        let _claim = Claim::take(&dir, &own, device, &w.name)?;
+        change_meta(&dir, |m| m["color"] = json!(color::RIGHT))?;
+        return Ok(true);
+    }
+    let fps = match (meta["fps"][0].as_u64(), meta["fps"][1].as_u64()) {
+        (Some(n), Some(d)) if n > 0 && d > 0 => Some((n as u32, d as u32)),
+        _ => None,
+    };
+    // Quietly: the item plays from the copies it has until these are done.
+    let again = Work { root: w.root.clone(), job: Job { id: w.job.id.clone(), kind, paths: w.job.paths.clone(), fps }, name: w.name.clone() };
+    make_copies(&again, device, &|_| {})
 }

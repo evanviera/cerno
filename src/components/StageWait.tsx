@@ -1,6 +1,6 @@
 import type { MediaItem, ProxyProgress, QueuedJob } from "../types";
 import type { Project } from "./useProject";
-import { etaLabel, sizeLabel } from "../lib/reviewable.js";
+import { etaLabel, newCopies, sizeLabel } from "../lib/reviewable.js";
 import { PrepBar } from "./ShotListParts.js";
 
 // The stage while an item has no review copy yet: how far along it is, how
@@ -13,7 +13,7 @@ interface Props {
 }
 
 export function StageWait({ item, project, progress }: Props) {
-  const queue: QueuedJob[] = project.queue.filter((j) => j.kind !== "scrub");
+  const queue: QueuedJob[] = newCopies(project.queue);
   const at = queue.findIndex((j) => j.id === item.id);
   const busy = Object.values(project.progress).some((p) => p.state === "making" && p.id !== item.id);
   let body: React.ReactNode;

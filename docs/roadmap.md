@@ -57,9 +57,9 @@ Tick items as they land. Design and reasons: `docs/plan.md`.
 - [x] Send a frame to a Locus board (a PNG in `From Cerno/`)
 - [x] Leave a note for Atrium (post a frame, an approval, a link or client notes to a channel)
 - [x] Leave a note for Limn (a card from a note, with the frame as its image)
-- [ ] Atrium: handle `from: "cerno"` notes and preview `cerno://` links (atrium repo)
-- [ ] Limn: a note inbox that makes cards from Cerno's notes (limn repo)
-- [ ] forme.md: `/open/cerno/...` web links that open the app
+- [x] Atrium: handle `from: "cerno"` notes and preview `cerno://` links (atrium repo, 0.6)
+- [x] Limn: a note inbox that makes cards from Cerno's notes, on the board you pick (limn repo, 1.2)
+- [x] forme.md: `/open/cerno/...` web links that open the app; Copy link to this frame; a link to a folder that isn't here says so
 
 ## 0.1.1 Real folders, real lengths
 
