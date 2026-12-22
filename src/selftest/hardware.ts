@@ -160,7 +160,11 @@ export async function runHardware(out: Record<string, unknown> & { items: unknow
     await sleep(1000);
     pick(name);
     await sleep(500);
-    await until(ready, 900_000);
+    // An image sequence asks how fast it plays.
+    const asks = () => all("[data-testid=stage-wait] button").find((b) => b.textContent === "24");
+    await until(() => ready() || !!asks(), 600_000);
+    asks()?.click();
+    await until(ready, 600_000);
     await sleep(3000);
     const c = canvas()!;
     const fps = /LMP0[45]0/.test(name) ? 24000 / 1001 : 24;

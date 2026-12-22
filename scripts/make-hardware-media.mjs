@@ -107,9 +107,13 @@ function beeps(loops, fps) {
 }
 
 const TAGS = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"];
+/** Windows' own encoder says nothing in the H.264 itself. */
+const SAY = ["-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0"];
 function movie(name, w, h, fps, loops, mbit) {
   const file = join(out, name);
   run([
+    // On the way in too: ffmpeg 7 and later take untagged frames for Rec. 601 and convert them.
+    ...TAGS,
     "-f",
     "rawvideo",
     "-pix_fmt",
@@ -143,6 +147,7 @@ function movie(name, w, h, fps, loops, mbit) {
     "-bufsize",
     `${mbit * 2}M`,
     ...TAGS,
+    ...SAY,
     "-c:a",
     "pcm_s16le",
     file

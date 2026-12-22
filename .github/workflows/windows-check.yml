@@ -61,6 +61,13 @@ jobs:
         working-directory: src-tauri
         run: PATH="$RUNNER_TEMP/ff:$PATH" CERNO_REAL_DIR="$(cygpath -w "$RUNNER_TEMP/hw")" cargo test --release real_folder -- --ignored --nocapture
 
+      - name: What each file says its color is
+        if: matrix.part == 'rust' && !cancelled()
+        run: |
+          for f in "$RUNNER_TEMP"/hw/*.mov "$RUNNER_TEMP"/hw/cerno-data/media/*/*.mp4; do
+            echo "$f $("$RUNNER_TEMP/ff/ffprobe.exe" -v error -select_streams v:0 -read_intervals '%+#1' -show_entries stream=width,color_space:frame=color_space -of csv=p=0 "$f" | tr -d '\r' | tr '\n' ' ')"
+          done
+
       - name: The app
         if: matrix.part == 'app'
         run: npx tauri build --no-bundle --config src-tauri/tauri.selftest.conf.json
