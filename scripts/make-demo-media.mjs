@@ -66,7 +66,7 @@ for (const [path, src, secs, fps] of clips) {
   });
   writeFileSync(join(dir, "wave.bin"), wave);
   const size = 40_000_000 + Math.round(Math.random() * 20_000_000);
-  const meta = { format: 1, id, kind: "video", frames, fps, width: path.startsWith("qa/") ? 320 : W, height: path.startsWith("qa/") ? 180 : H, timecode: path.startsWith("sh020") ? "01:00:10:00" : "00:00:00:00", hasAudio: true, wave: true, codec: "prores", source: { name: path.split("/").pop(), size }, encoder: "libx264 (demo)", app: "demo", madeAt: t };
+  const meta = { format: 1, id, kind: "video", frames, fps, width: path.startsWith("qa/") ? 320 : W, height: path.startsWith("qa/") ? 180 : H, timecode: path.startsWith("sh020") ? "01:00:10:00" : "00:00:00:00", hasAudio: true, wave: true, codec: "prores", source: { name: path.split("/").pop(), size, path, mtime: t }, encoder: "libx264 (demo)", app: "demo", madeAt: t };
   writeFileSync(join(dir, "meta.json"), JSON.stringify(meta, null, 2));
   files.push({ path, size, mtime: t, local: true });
   ids[path] = id;
@@ -80,7 +80,7 @@ for (const [path, src] of stills) {
   mkdirSync(dir, { recursive: true });
   ff(["-f", "lavfi", "-i", src, "-frames:v", "1", "-q:v", "2", join(dir, "still.jpg")]);
   ff(["-i", join(dir, "still.jpg"), "-vf", "scale=480:-2", "-q:v", "4", join(dir, "poster.jpg")]);
-  const meta = { format: 1, id, kind: "image", frames: 1, fps: [24, 1], width: W, height: H, hasAudio: false, codec: "png", source: { name: path.split("/").pop(), size: 2_400_000 }, encoder: "demo", app: "demo", madeAt: t };
+  const meta = { format: 1, id, kind: "image", frames: 1, fps: [24, 1], width: W, height: H, hasAudio: false, codec: "png", source: { name: path.split("/").pop(), size: 2_400_000, path, mtime: t }, encoder: "demo", app: "demo", madeAt: t };
   writeFileSync(join(dir, "meta.json"), JSON.stringify(meta, null, 2));
   files.push({ path, size: 2_400_000, mtime: t, local: true });
   ids[path] = id;

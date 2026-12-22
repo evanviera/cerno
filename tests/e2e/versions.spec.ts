@@ -68,3 +68,14 @@ test("combine, renumber, separate and go back to automatic; it lasts", async ({ 
   await expect(dialog.getByTestId("automatic")).toHaveCount(0);
   await expect(dialog.getByLabel("Version number of sh080_performance_v003.mov")).toHaveValue("3");
 });
+
+test("a new version that differs only in the middle gets its own id", async ({ page }) => {
+  await page.goto("/?scenario=lookalike");
+  await page.getByTestId("your-name").fill("Evan");
+  await page.getByTestId("your-name").press("Enter");
+  await page.getByTestId("open-folder").click();
+  await shot(page, "sh020_light").click();
+  // Until v003 has been read through, it looks like another copy of v002.
+  await expect(tabs(page)).toHaveText(["v001", "v002"]);
+  await expect(tabs(page)).toHaveText(["v001", "v002", "v003"]);
+});

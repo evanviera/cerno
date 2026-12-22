@@ -1,4 +1,4 @@
-use crate::{check, ffmpeg, ids, is_openable_link, pairing, parse_media_path, parse_range, percent_decode, proxy, scan, store, watch};
+use crate::{check, ffmpeg, hash, ids, is_openable_link, pairing, parse_media_path, parse_range, percent_decode, proxy, scan, store, watch};
 use base64::Engine;
 use std::fs;
 use std::path::Path;
@@ -286,6 +286,9 @@ fn makes_review_copies() {
     assert_eq!(meta["hasAudio"], true);
     assert_eq!(meta["audio"], "audio.m4a");
     assert_eq!(meta["source"]["path"], "sh010_v001.mov");
+    let src = hash::source_of(dir.path(), "0000000000000001").unwrap();
+    assert!(hash::is_source(&src, "sh010_v001.mov", hash::stat(&[dir.path().join("sh010_v001.mov")]).unwrap()));
+    assert_eq!(src.hash, hash::full(&[dir.path().join("sh010_v001.mov")], &mut |_| true));
     assert!(meta.get("scrub").is_none());
     for f in ["review.mp4", "scrub.mp4", "audio.m4a", "poster.jpg", "strip.jpg", "wave.bin"] {
         assert!(media.join(f).is_file(), "{f}");
@@ -464,4 +467,79 @@ fn real_folder() {
         );
         assert!(matches!(made, Ok(true)), "{made:?}");
     }
+}
+
+/// Two files that differ only in the middle share a quick id. Read through,
+/// the one the copies weren't made from gets an id of its own.
+#[test]
+fn full_hashes_tell_lookalikes_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path();
+    let me = public();
+    let big: Vec<u8> = (0..5_000_000u32).map(|i| (i % 251) as u8).collect();
+    let mut other = big.clone();
+    other[2_500_000] ^= 1;
+    fs::write(r.join("a_v001.mov"), &big).unwrap();
+    fs::write(r.join("a_v002.mov"), &other).unwrap();
+    fs::write(r.join("copy.mov"), &big).unwrap();
+    let one = |p: &str| vec![p.to_string()];
+    let id = ids::media_id(r, &one("a_v001.mov"));
+    assert_eq!(id, ids::media_id(r, &one("a_v002.mov")));
+
+    let stat = |p: &str| hash::stat(&[r.join(p)]).unwrap();
+    let whole = hash::full(&[r.join("a_v001.mov")], &mut |_| true).unwrap();
+    let meta = |source: serde_json::Value, made: u64| {
+        let d = r.join("cerno-data/media").join(&id);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("meta.json"), serde_json::json!({ "id": id, "source": source, "madeAt": made }).to_string()).unwrap();
+    };
+    let s = stat("a_v001.mov");
+    meta(serde_json::json!({ "path": "a_v001.mov", "size": s.size, "mtime": s.mtime, "hash": whole }), s.mtime + 1000);
+
+    let cache = r.join("hashes.json");
+    let known = hash::Known::load(cache.clone());
+    let ask = |p: &str| hash::Ask { paths: one(p), id: id.clone() };
+    let check = |p: &str, known: &hash::Known| {
+        let mut read = 0usize;
+        let split = hash::check(r, &ask(p), known, &me, "Evan", &mut |n| {
+            read += n;
+            true
+        });
+        (split, read)
+    };
+    // The file itself isn't read; a real copy keeps the id; the look-alike doesn't.
+    assert_eq!(check("a_v001.mov", &known), (false, 0));
+    assert_eq!(check("copy.mov", &known), (false, 5_000_000));
+    assert_eq!(check("a_v002.mov", &known), (true, 5_000_000));
+    assert_eq!(hash::settle(r, &one("a_v001.mov"), id.clone(), &known), id);
+    assert_eq!(hash::settle(r, &one("copy.mov"), id.clone(), &known), id);
+    let own = hash::settle(r, &one("a_v002.mov"), id.clone(), &known);
+    assert_ne!(own, id);
+    assert!(store::is_hex(&own, 16));
+    // It's remembered, so nothing is read again after a restart.
+    let again = hash::Known::load(cache);
+    assert_eq!(check("a_v002.mov", &again), (true, 0));
+    assert_eq!(hash::settle(r, &one("a_v002.mov"), id.clone(), &again), own);
+
+    // Copies from before hashes were kept: the file they were made from is read first, and recorded.
+    meta(serde_json::json!({ "path": "a_v001.mov", "size": s.size }), s.mtime + 1000);
+    let fresh = hash::Known::load(r.join("other.json"));
+    assert_eq!(check("a_v002.mov", &fresh), (true, 10_000_000));
+    assert_eq!(hash::source_of(r, &id).unwrap().hash, Some(whole));
+    assert!(fs::read_dir(r.join("cerno-data/media").join(&id)).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with("claim-")));
+    // That file is gone: nothing to compare with, so the id stands.
+    meta(serde_json::json!({ "path": "gone.mov", "size": s.size }), s.mtime + 1000);
+    let fresh = hash::Known::load(r.join("third.json"));
+    assert_eq!(check("a_v002.mov", &fresh), (false, 0));
+}
+
+#[test]
+fn a_file_exported_over_itself_finds_its_latest_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    for (id, made) in [("aaaaaaaaaaaaaaaa", 5), ("bbbbbbbbbbbbbbbb", 9), ("cccccccccccccccc", 7)] {
+        let d = dir.path().join("cerno-data/media").join(id);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("meta.json"), format!(r#"{{"id":"{id}","madeAt":{made},"source":{{"name":"x.mov","size":5,"path":"x.mov"}}}}"#)).unwrap();
+    }
+    assert_eq!(ids::from_copies(&ids::copies_index(dir.path()), "x.mov", 5), "bbbbbbbbbbbbbbbb");
 }

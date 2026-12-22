@@ -7,7 +7,9 @@
 //! from their review copy (`add_scrub`).
 
 use crate::ffmpeg::{self, Tools};
+use crate::hash;
 use crate::store::{self, DATA};
+use crate::upgrade::{add_scrub, add_wave, write_wave};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashSet, VecDeque};
@@ -73,12 +75,14 @@ impl Line {
 pub struct Maker {
     line: Arc<(Mutex<Line>, Condvar)>,
     app: AppHandle,
+    busy: Arc<AtomicBool>,
 }
+
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn dir_of(root: &Path, id: &str) -> PathBuf {
+pub(crate) fn dir_of(root: &Path, id: &str) -> PathBuf {
     root.join(DATA).join("media").join(id)
 }
 
@@ -124,7 +128,8 @@ pub fn slot(kinds: &[&str], kind: &str) -> usize {
 impl Maker {
     pub fn start(app: AppHandle, device: String) -> Maker {
         let line: Arc<(Mutex<Line>, Condvar)> = Arc::default();
-        let (l, a) = (line.clone(), app.clone());
+        let busy = Arc::new(AtomicBool::new(false));
+        let (l, a, b) = (line.clone(), app.clone(), busy.clone());
         std::thread::spawn(move || loop {
             let w = {
                 let (lock, cv) = &*l;
@@ -133,6 +138,7 @@ impl Maker {
                     q = cv.wait(q).unwrap();
                 }
                 let w = q.jobs.pop_front().unwrap();
+                b.store(true, Ordering::SeqCst);
                 let _ = a.emit("proxy:queue", q.order());
                 w
             };
@@ -158,8 +164,15 @@ impl Maker {
                 Err(_) => send(Progress { id, state: "failed", error: Some("Something went wrong making the review copy.".into()), ..Default::default() }),
             }
             l.0.lock().unwrap().keys.remove(&key(&w.root, &w.job));
+            b.store(false, Ordering::SeqCst);
         });
-        Maker { line, app }
+        Maker { line, app, busy }
+    }
+
+    /// True while there's nothing to make: time for quieter work (hash.rs).
+    pub fn idle(&self) -> impl Fn() -> bool + Send + 'static {
+        let (line, busy) = (self.line.clone(), self.busy.clone());
+        move || !busy.load(Ordering::SeqCst) && line.0.lock().unwrap().jobs.is_empty()
     }
 
     pub fn add(&self, root: &Path, jobs: Vec<Job>, name: &str) -> Vec<Progress> {
@@ -204,13 +217,13 @@ impl Maker {
 }
 
 /// Keeps the claim fresh while the job runs; removes it when dropped.
-struct Claim {
+pub(crate) struct Claim {
     file: PathBuf,
     stop: Arc<AtomicBool>,
 }
 
 impl Claim {
-    fn take(dir: &Path, own: &str, device: &str, name: &str) -> Result<Claim, String> {
+    pub(crate) fn take(dir: &Path, own: &str, device: &str, name: &str) -> Result<Claim, String> {
         let file = dir.join(own);
         let (device, name) = (device.to_string(), name.to_string());
         let body = move |at: u64| json!({ "device": device, "name": name, "at": at }).to_string();
@@ -239,11 +252,11 @@ impl Drop for Claim {
     }
 }
 
-fn part(dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn part(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}.part"))
 }
 
-fn s(p: &Path) -> String {
+pub(crate) fn s(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
@@ -283,17 +296,27 @@ pub(crate) fn make(w: &Work, device: &str, send: &dyn Fn(Progress)) -> Result<bo
     }
     let t = ffmpeg::tools()?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let before = hash::stat(&sources);
     let _claim = Claim::take(&dir, &own, device, &w.name)?;
     send(Progress { id: id.clone(), state: "making", pct: Some(0.0), ..Default::default() });
     let meta = if w.job.kind == "image" { make_still(t, &sources[0], &dir)? } else { make_movie(t, w, &sources, &dir, id, send)? };
     let first = &sources[0];
     let source_name = if sources.len() > 1 { w.job.paths[0].rsplit('/').next().unwrap_or_default().to_string() } else { first.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() };
     let size: u64 = sources.iter().filter_map(|p| fs::metadata(p).ok()).map(|m| m.len()).sum();
+    // Which file these are of, exactly: its date and a hash of all of it
+    // (hash.rs). Left out if it changed while the copies were being made.
+    let hash = before.filter(|b| b.size <= hash::INLINE).and_then(|_| hash::full(&sources, &mut |_| true));
     let mut meta = meta;
     meta["format"] = json!(1);
     meta["id"] = json!(id);
     meta["kind"] = json!(w.job.kind);
     meta["source"] = json!({ "name": source_name, "size": size, "path": w.job.paths[0] });
+    if let Some(b) = before.filter(|b| hash::stat(&sources) == Some(*b)) {
+        meta["source"]["mtime"] = json!(b.mtime);
+        if let Some(h) = hash {
+            meta["source"]["hash"] = json!(h);
+        }
+    }
     meta["encoder"] = json!(format!("{} (ffmpeg {})", t.encoder.name(), t.version));
     meta["app"] = json!(format!("cerno {}", env!("CARGO_PKG_VERSION")));
     meta["madeAt"] = json!(now_ms());
@@ -301,7 +324,7 @@ pub(crate) fn make(w: &Work, device: &str, send: &dyn Fn(Progress)) -> Result<bo
     Ok(true)
 }
 
-fn finish(dir: &Path, names: &[&str]) -> Result<(), String> {
+pub(crate) fn finish(dir: &Path, names: &[&str]) -> Result<(), String> {
     for n in names {
         fs::rename(part(dir, n), dir.join(n)).map_err(|e| e.to_string())?;
     }
@@ -315,7 +338,7 @@ fn fit(max: u32) -> String {
     fit_with(max, "lanczos")
 }
 
-fn fit_with(max: u32, flags: &str) -> String {
+pub(crate) fn fit_with(max: u32, flags: &str) -> String {
     format!("scale=w=trunc(min({max}\\,iw*sar)/2)*2:h=trunc(ow*ih/(iw*sar)/2)*2:flags={flags},setsar=1")
 }
 
@@ -358,7 +381,7 @@ pub fn scrub_width(seconds: f64) -> u32 {
 }
 
 /// Height for `width` at the review copy's shape.
-fn scrub_height(width: u32, rw: u32, rh: u32) -> u32 {
+pub(crate) fn scrub_height(width: u32, rw: u32, rh: u32) -> u32 {
     ((rh as u64 * width as u64 / rw.max(1) as u64) as u32).max(2)
 }
 
@@ -485,86 +508,6 @@ fn make_movie(t: &Tools, w: &Work, sources: &[PathBuf], dir: &Path, id: &str, se
         meta["timecode"] = json!(tc);
     }
     Ok(meta)
-}
-
-/// A scrub copy for an item whose copies were made without one (`scrub:
-/// false`: 0.1.1's cuts over 20 minutes), made from its review copy by a
-/// computer that has that copy on disk. The item plays the whole time; the
-/// new copy appears when meta.json changes, last. Ok(false): not now.
-fn add_scrub(w: &Work, device: &str) -> Result<bool, String> {
-    let dir = dir_of(&w.root, &w.job.id);
-    let Ok(text) = fs::read_to_string(dir.join("meta.json")) else { return Ok(false) };
-    let meta: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    if meta["scrub"] != json!(false) || meta["kind"] == "image" {
-        return Ok(true);
-    }
-    let own = format!("claim-{}.json", &device[..16]);
-    if claimed_by(&dir, &own, now_ms()).is_some() {
-        return Ok(false);
-    }
-    let review = dir.join("review.mp4");
-    let on_disk = fs::metadata(&review).map(|m| !crate::scan::online_only(&m)).unwrap_or(false);
-    if !on_disk {
-        return Ok(false);
-    }
-    let t = ffmpeg::tools()?;
-    let _claim = Claim::take(&dir, &own, device, &w.name)?;
-    let frames = meta["frames"].as_u64().unwrap_or(0);
-    let (n, d) = (meta["fps"][0].as_f64().unwrap_or(24.0), meta["fps"][1].as_f64().unwrap_or(1.0));
-    let fps = if n > 0.0 && d > 0.0 { n / d } else { 24.0 };
-    let (rw, rh) = (meta["width"].as_u64().unwrap_or(1920) as u32, meta["height"].as_u64().unwrap_or(1080) as u32);
-    let sw = scrub_width(frames as f64 / fps).min(rw);
-    let mut args: Vec<String> = vec!["-i".into(), s(&review), "-map".into(), "0:v:0".into(), "-an".into(), "-vf".into(), format!("{},format=yuv420p", fit_with(sw, "bilinear"))];
-    args.extend(t.encoder.scrub_args(ffmpeg::scrub_kbps(sw, scrub_height(sw, rw, rh), fps)));
-    // Frame for frame: the review copy is already constant-rate.
-    args.extend(["-fps_mode", "passthrough", "-movflags", "+faststart", "-f", "mp4"].iter().map(|x| x.to_string()));
-    args.push(s(&part(&dir, "scrub.mp4")));
-    let made = ffmpeg::run(t, &args, |_| {}).and_then(|_| ffmpeg::count_frames(t, &part(&dir, "scrub.mp4")));
-    if made != Ok(frames) {
-        let _ = fs::remove_file(part(&dir, "scrub.mp4"));
-        return Err(made.map_or_else(|e| e, |got| format!("scrub copy has {got} frames, not {frames}")));
-    }
-    finish(&dir, &["scrub.mp4"])?;
-    // meta.json as it is now (only the computer holding a claim changes it).
-    let mut meta: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.join("meta.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    if let Some(m) = meta.as_object_mut() {
-        m.remove("scrub");
-    }
-    store::write_atomic(&dir.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap().as_bytes())?;
-    Ok(true)
-}
-
-fn write_wave(t: &Tools, sound: &Path, dir: &Path, seconds: f64) -> Result<(), String> {
-    let peaks = ffmpeg::wave(t, sound, ffmpeg::wave_buckets(seconds))?;
-    store::write_atomic(&dir.join("wave.bin"), &peaks)
-}
-
-/// A waveform for an item whose copies were made before Cerno drew them
-/// (0.1.x), from its own sound, by a computer that has it on disk.
-fn add_wave(w: &Work, device: &str) -> Result<bool, String> {
-    let dir = dir_of(&w.root, &w.job.id);
-    let Ok(text) = fs::read_to_string(dir.join("meta.json")) else { return Ok(false) };
-    let meta: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    if meta["hasAudio"] != json!(true) || meta["wave"] == json!(true) {
-        return Ok(true);
-    }
-    let own = format!("claim-{}.json", &device[..16]);
-    if claimed_by(&dir, &own, now_ms()).is_some() {
-        return Ok(false);
-    }
-    let sound = ["audio.m4a", "review.mp4"].iter().map(|n| dir.join(n)).find(|p| fs::metadata(p).map(|m| !crate::scan::online_only(&m)).unwrap_or(false));
-    let Some(sound) = sound else { return Ok(false) };
-    let t = ffmpeg::tools()?;
-    let _claim = Claim::take(&dir, &own, device, &w.name)?;
-    let frames = meta["frames"].as_f64().unwrap_or(0.0);
-    let (n, d) = (meta["fps"][0].as_f64().unwrap_or(24.0), meta["fps"][1].as_f64().unwrap_or(1.0));
-    let seconds = if n > 0.0 && d > 0.0 { frames * d / n } else { frames / 24.0 };
-    write_wave(t, &sound, &dir, seconds)?;
-    // meta.json as it is now (only the computer holding a claim changes it).
-    let mut meta: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.join("meta.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    meta["wave"] = json!(true);
-    store::write_atomic(&dir.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap().as_bytes())?;
-    Ok(true)
 }
 
 /// meta.json text for each id that has review copies.

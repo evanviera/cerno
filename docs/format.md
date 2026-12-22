@@ -20,7 +20,7 @@ The AGENTS.md that Cerno writes into every `cerno-data/` folder is the reference
 - `meta.json` is written last, so a folder with `meta.json` has a complete set of review copies.
 - `review.mp4` is H.264 up to 1920 px wide at about 0.2 bits per pixel per frame (about 10 Mbit/s for 1080p at 24 fps), GOP 12, no B-frames, with AAC sound. `scrub.mp4` is 640 px wide, all keyframes, about 2 Mbit/s, the same frames as the review copy; items longer than 20 minutes get a 384 px one at about 0.6 Mbit/s (about 430 MB for a 97-minute cut). Copies made by 0.1.1 have none past 20 minutes (`"scrub": false` in meta.json); a computer that has the review copy on disk makes one from it later, under a claim, and then drops the field from meta.json (format 3). `audio.m4a` is the sound on its own (`"audio": "audio.m4a"`), so a long item streams its sound instead of decoding it all into memory. Copies made by 0.1.0 have neither field.
 - `wave.bin` is the sound's waveform for the timeline (`"wave": true` in meta.json, format 4): one byte per bucket, the square root of the bucket's peak level scaled to 0–255, buckets spread evenly over the item at 50 a second (at least 512, at most 8192). It's read from 4 kHz mono, so it's small (8 KB at most). Copies made before 0.2 have none; a computer that has the review copy or audio.m4a on disk adds one later, under a claim.
-- meta.json's `source` is `{ name, size, path }`. A computer where the original is online only (Drive's streaming mode) can't read it for its id, so it looks for a meta.json with the same `path` and `size` (or `name` and `size`, if the file moved) and plays those copies. The player reads review copies a GOP at a time (byte ranges through `cmedia://`), so a feature-length cut never sits in memory.
+- meta.json's `source` is `{ name, size, path, mtime, hash }` (`mtime` and `hash` since format 6; see Content ids). A computer where the original is online only (Drive's streaming mode) can't read it for its id, so it looks for a meta.json with the same `path` and `size` (or `name` and `size`, if the file moved) and plays those copies. The player reads review copies a GOP at a time (byte ranges through `cmedia://`), so a feature-length cut never sits in memory.
 - A claim is refreshed every 30 seconds while ffmpeg runs and counts as stale after 3 minutes. Another computer takes over only a stale claim, and only for a file it has locally.
 - Rust refuses writes outside `cerno-data/`, refuses to overwrite `project.json`, and appends only to this computer's own notes file.
 
@@ -53,6 +53,12 @@ A trail is `<folder scope>/<name words>|<words after the version>`, for example 
 ### Content ids
 
 The id is 16 hex characters of xxh3 over the file size, the first MiB and the last MiB. For a sequence it covers the frame count and the first and last frames. Renaming or moving a file keeps its id, so its notes and review copies follow it.
+
+Two files that differ only in the middle get the same id that way: a sequence with a few frames rendered again, or an export that happens to be as big as the last one. So (format 6):
+
+- The computer that makes the review copies records which file they're of: its date (`source.mtime`) and a hash of all of it (`source.hash`: 32 hex of xxh3-128 over the bytes, or for a sequence over each frame's size as a little-endian u64 and then its bytes). Sources over 8 GB get their hash later, if another file needs comparing with them; so do copies made before 0.4, if the file they were made from is still there and no newer than they are.
+- A file with an id whose copies were made from exactly it (same path, size and date) needs nothing more. Any other one is read through once, in the background, while no review copies are being made. If its hash isn't `source.hash`, its id becomes 16 hex of xxh3 over `cerno-split:<id>:<its hash>`, so it gets its own review copies and notes, and every computer works out the same id for it.
+- Each computer remembers hashes by path, size and date (`hashes.json` in its config folder), so a file is read through once. Online-only files never are.
 
 ## Client links
 

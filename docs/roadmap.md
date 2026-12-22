@@ -19,10 +19,10 @@ Tick items as they land. Design and reasons: `docs/plan.md`.
 - [x] Player, drawing (pen, arrow, line, rectangle, ellipse, text), frame-pinned notes, replies, edit, delete, resolve
 - [x] Signed per-device note files, folder watching, AGENTS.md
 - [x] Themes and Quiet mode, every key in one keymap, Keyboard Shortcuts sheet
-- [ ] Rebinding keys from the Keyboard Shortcuts sheet
-- [ ] Drawing hold (for N frames, or until the next drawing) and faint ghosts of nearby drawings
-- [ ] Eraser and move tools (today: undo a stroke, clear strokes)
-- [ ] Full-file hash in the background to confirm content ids
+- [x] Rebinding keys from the Keyboard Shortcuts sheet
+- [x] Drawing hold (for N frames, or until the next drawing) and faint ghosts of nearby drawings
+- [x] Eraser and move tools, undo and redo, changing the drawing on a saved note
+- [x] Full-file hash in the background to confirm content ids
 - [x] First release (0.1.0) through the app kit
 
 ## 0.2 Compare and approve

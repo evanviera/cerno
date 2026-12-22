@@ -82,7 +82,8 @@ export interface MediaMeta {
   wave?: boolean;
   /** Source codec as ffprobe names it ("prores", "h264"...). */
   codec?: string;
-  source: { name: string; size: number; path?: string };
+  /** The file the copies were made from. mtime and hash (xxh3-128 of all of it) are there since 0.4. */
+  source: { name: string; size: number; path?: string; mtime?: number; hash?: string };
   /** Which encoder made the proxy, and the app version. */
   encoder: string;
   app: string;

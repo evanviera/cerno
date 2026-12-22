@@ -11,7 +11,7 @@ export interface ProxyJob {
   fps?: [number, number];
 }
 
-export type BackendEvent = "folder-changed" | "proxy" | "queue" | "menu" | "open-link" | "download";
+export type BackendEvent = "folder-changed" | "proxy" | "queue" | "menu" | "open-link" | "download" | "ids";
 
 /** Everything the UI needs from the native side. The browser build (dev and
  *  e2e tests) swaps in a mock that serves the demo project from public/demo/. */
@@ -26,6 +26,8 @@ export interface Backend {
   scan(root: string): Promise<FileEntry[]>;
   /** Content ids, one per item (a file, or a sequence's frames). Never reads online-only files: "" for those. */
   mediaIds(root: string, items: { paths: string[] }[]): Promise<string[]>;
+  /** Read these through in the background and compare them with what their copies were made from; "ids" follows if one is another file. */
+  confirmIds(root: string, items: { paths: string[]; id: string }[], name: string): Promise<void>;
   /** Bring online-only files down to this computer (the person asked), reporting "download" events. */
   downloadFiles(root: string, paths: string[]): Promise<void>;
   readText(root: string, rel: string): Promise<string | null>;
@@ -86,7 +88,7 @@ function b64url(s: string): string {
 async function tauriBackend(): Promise<Backend> {
   const { invoke, convertFileSrc } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
-  const names: Record<BackendEvent, string> = { "folder-changed": "folder:changed", proxy: "proxy:progress", queue: "proxy:queue", menu: "menu", "open-link": "open-link", download: "download:progress" };
+  const names: Record<BackendEvent, string> = { "folder-changed": "folder:changed", proxy: "proxy:progress", queue: "proxy:queue", menu: "menu", "open-link": "open-link", download: "download:progress", ids: "ids:changed" };
   const url = (root: string, id: string, file: string) => convertFileSrc(`${b64url(root)}/${id}/${file}`, "cmedia");
   let notifyReady: Promise<boolean> | null = null;
   return {
@@ -97,6 +99,7 @@ async function tauriBackend(): Promise<Backend> {
     pickFolder: () => invoke("pick_folder"),
     scan: (root) => invoke("scan_folder", { root }),
     mediaIds: (root, items) => invoke("media_ids", { root, items: items.map((i) => i.paths) }),
+    confirmIds: (root, items, name) => invoke("confirm_ids", { root, items: items.map(({ paths, id }) => ({ paths, id })), name }),
     downloadFiles: (root, paths) => invoke("download_files", { root, paths }),
     readText: (root, rel) => invoke("read_text", { root, rel }),
     writeText: (root, rel, text) => invoke("write_text", { root, rel, text }),

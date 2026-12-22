@@ -5,12 +5,14 @@
 
 mod check;
 mod ffmpeg;
+mod hash;
 mod ids;
 mod menu;
 mod pairing;
 mod proxy;
 mod scan;
 mod store;
+mod upgrade;
 mod watch;
 
 #[cfg(test)]
@@ -21,7 +23,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 struct AppState {
@@ -34,6 +36,8 @@ struct AppState {
     roots: Mutex<HashSet<PathBuf>>,
     watcher: Mutex<Option<watch::FolderWatcher>>,
     maker: proxy::Maker,
+    hashes: Arc<hash::Known>,
+    checker: hash::Checker,
     /// A `cerno://` link that arrived before the window asked for it.
     pending_link: Mutex<Option<String>>,
 }
@@ -93,13 +97,17 @@ async fn scan_folder(state: State<'_, AppState>, root: String) -> Result<Vec<sca
 #[tauri::command]
 async fn media_ids(state: State<'_, AppState>, root: String, items: Vec<Vec<String>>) -> Result<Vec<String>, String> {
     let root = state.root(&root)?;
+    let hashes = state.hashes.clone();
     blocking(move || {
         let mut copies = None;
         items
             .iter()
             .map(|paths| {
                 let id = ids::media_id(&root, paths);
-                if !id.is_empty() || paths.len() != 1 {
+                if !id.is_empty() {
+                    return hash::settle(&root, paths, id, &hashes);
+                }
+                if paths.len() != 1 {
                     return id;
                 }
                 // Online only here: a teammate may have prepared it already.
@@ -112,6 +120,14 @@ async fn media_ids(state: State<'_, AppState>, root: String, items: Vec<Vec<Stri
             .collect()
     })
     .await
+}
+
+/// Make sure of these ids in the background: items that aren't the file their
+/// copies were made from (hash.rs). "ids:changed" follows if one was wrong.
+#[tauri::command]
+fn confirm_ids(state: State<AppState>, root: String, items: Vec<hash::Ask>, name: String) -> Result<(), String> {
+    state.checker.add(&state.root(&root)?, items, &name);
+    Ok(())
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -446,7 +462,12 @@ pub fn run() {
             let secret = store::device_secret(&config_dir).map_err(Box::<dyn std::error::Error>::from)?;
             let public = store::public_key(&secret).map_err(Box::<dyn std::error::Error>::from)?;
             let maker = proxy::Maker::start(app.handle().clone(), public.clone());
-            app.manage(AppState { config_dir, pairing_dir, secret, public, roots: Mutex::new(HashSet::new()), watcher: Mutex::new(None), maker, pending_link: Mutex::new(None) });
+            let hashes = Arc::new(hash::Known::load(config_dir.join("hashes.json")));
+            let handle = app.handle().clone();
+            let checker = hash::Checker::start(hashes.clone(), public.clone(), maker.idle(), move || {
+                let _ = handle.emit("ids:changed", ());
+            });
+            app.manage(AppState { config_dir, pairing_dir, secret, public, roots: Mutex::new(HashSet::new()), watcher: Mutex::new(None), maker, hashes, checker, pending_link: Mutex::new(None) });
             // macOS hands links to the running app as Apple events.
             #[cfg(desktop)]
             {
@@ -484,6 +505,7 @@ pub fn run() {
             pick_folder,
             scan_folder,
             media_ids,
+            confirm_ids,
             download_files,
             read_text,
             write_text,

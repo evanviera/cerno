@@ -1,7 +1,7 @@
 import { rangeSource } from "../player/bytes.js";
 import type { Backend } from "../ipc";
 import type { AppConfig, FileEntry } from "../types";
-import { extraFiles, extraIds, mockChecks, mockMaker } from "./mockScenario.js";
+import { extraFiles, extraIds, mockChecks, mockMaker, tellApart } from "./mockScenario.js";
 
 // The browser build's stand-in for the native side: the demo project in
 // public/demo/ (made by scripts/make-demo-media.mjs) is the review folder,
@@ -62,8 +62,11 @@ export function mockBackend(): Backend {
     },
     async mediaIds(_root, items) {
       const m = await demo();
-      const extra = extraIds();
+      const extra = extraIds(m.ids);
       return items.map((i) => m.ids[i.paths[0]] ?? extra[i.paths[0]] ?? "");
+    },
+    async confirmIds(_root, items) {
+      if (tellApart(items.map((i) => i.paths[0]))) window.setTimeout(() => emit("ids", null), 1200);
     },
     async downloadFiles(_root, paths) {
       for (const pct of [0, 1]) for (const h of listeners.get("download") ?? []) h({ path: paths[0], pct });
