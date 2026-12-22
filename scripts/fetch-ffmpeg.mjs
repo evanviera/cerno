@@ -94,10 +94,12 @@ function checkShipped(ff) {
   const encoders = list("encoders");
   const filters = list("filters");
   const muxers = list("muxers");
+  const bsfs = list("bsfs");
   const missing = [
     ...["aac", "mjpeg", "pcm_s16le"].filter((e) => !encoders.includes(` ${e} `)),
     ...["scale", "split", "setpts", "setsar", "hstack", "format", "aresample"].filter((f) => !filters.includes(` ${f} `)),
-    ...["mp4", "image2", "null", "s16le"].filter((m) => !new RegExp(`\\s${m}\\s`).test(muxers))
+    ...["mp4", "image2", "null", "s16le"].filter((m) => !new RegExp(`\\s${m}\\s`).test(muxers)),
+    ...["h264_metadata"].filter((b) => !bsfs.split(/\s+/).includes(b))
   ];
   if (missing.length) throw new Error(`The bundled ffmpeg is missing ${missing.join(", ")}, which Cerno needs to make review copies.`);
   // Exactly what ffmpeg::wave does (raw samples out), on a second of sound in.

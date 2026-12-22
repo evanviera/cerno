@@ -4,7 +4,7 @@ name: Windows check
 # tests, and the app itself in WebView2 measuring playback, color and sound
 # (src/selftest/hardware.ts). GitHub's machine has no graphics card, so speed
 # there is a floor, not what a workstation does. Run it from the Actions tab;
-# the results are at the end of the log.
+# the results are at the end of each job's log.
 
 on:
   workflow_dispatch:
@@ -15,13 +15,19 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  windows:
+  check:
+    name: ${{ matrix.part }}
     runs-on: windows-latest
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [rust, app]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -45,23 +51,24 @@ jobs:
       - name: Test files
         run: node scripts/make-hardware-media.mjs "$RUNNER_TEMP/hw" "$RUNNER_TEMP/ff/ffmpeg.exe"
 
-      - name: The app
-        run: npx tauri build --no-bundle --config src-tauri/tauri.selftest.conf.json
-        env:
-          VITE_CERNO_SELFTEST: hardware-windows
-
       - name: Rust tests
-        if: success() || failure()
+        if: matrix.part == 'rust'
         working-directory: src-tauri
         run: PATH="$RUNNER_TEMP/ff:$PATH" cargo test --release
 
       - name: Review copies, timed
-        if: success() || failure()
+        if: matrix.part == 'rust' && !cancelled()
         working-directory: src-tauri
         run: PATH="$RUNNER_TEMP/ff:$PATH" CERNO_REAL_DIR="$(cygpath -w "$RUNNER_TEMP/hw")" cargo test --release real_folder -- --ignored --nocapture
 
+      - name: The app
+        if: matrix.part == 'app'
+        run: npx tauri build --no-bundle --config src-tauri/tauri.selftest.conf.json
+        env:
+          VITE_CERNO_SELFTEST: hardware-windows
+
       - name: Playback, color and sound in the app
-        if: success() || failure()
+        if: matrix.part == 'app'
         shell: pwsh
         run: |
           $dir = "$env:APPDATA\com.evanviera.cerno.test"
@@ -70,6 +77,21 @@ jobs:
           [IO.File]::WriteAllText("$dir\config.json", $config)
           $app = Start-Process src-tauri\target\release\cerno.exe -PassThru
           $results = "$env:APPDATA\Forme\files\cerno-bench-hardware-windows-*.json"
-          for ($i = 0; $i -lt 90 -and -not (Test-Path $results); $i++) { Start-Sleep 10 }
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $results); $i++) {
+            Start-Sleep 10
+            if ($i -eq 5 -or $i -eq 59) {
+              # What's on screen, small enough for the log, in case nothing comes.
+              Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $full = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+              [System.Drawing.Graphics]::FromImage($full).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              $small = New-Object System.Drawing.Bitmap $full, 800, ([int](800 * $b.Height / $b.Width))
+              $ms = New-Object System.IO.MemoryStream
+              $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+              "SCREEN " + [Convert]::ToBase64String($ms.ToArray())
+              "running: $(-not $app.HasExited) $($app.ExitCode)"
+              Get-ChildItem $dir, "$env:APPDATA\Forme", "$env:RUNNER_TEMP\hw" -ErrorAction SilentlyContinue | ForEach-Object FullName
+            }
+          }
           Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
           Get-Content $results

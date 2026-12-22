@@ -51,8 +51,21 @@ pub fn convert(from: &str, to: To) -> String {
     format!("in_color_matrix={from}:out_color_matrix={out}")
 }
 
-/// Tags for a movie copy, so every decoder reads it the same way.
-pub const TAGS: [&str; 8] = ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"];
+/// Tags for a movie copy, so every decoder reads it the same way. The last one
+/// writes them into the H.264 itself: Windows' Media Foundation encoder leaves
+/// them out, and a player then takes a small untagged copy for Rec. 601.
+pub const TAGS: [&str; 10] = [
+    "-color_primaries",
+    "bt709",
+    "-color_trc",
+    "bt709",
+    "-colorspace",
+    "bt709",
+    "-color_range",
+    "tv",
+    "-bsf:v",
+    "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0",
+];
 
 /// Whether copies made before 0.4 have the right color: only when the source
 /// said Rec. 709 both on the file and in its frames, or (stills) held RGB or
