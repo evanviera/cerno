@@ -8,9 +8,6 @@ name: Windows check
 
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-33i5rc]
-    paths: [.github/workflows/windows-check.yml]
 
 permissions:
   contents: read

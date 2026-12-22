@@ -8,7 +8,8 @@ Tick items as they land. Design and reasons: `docs/plan.md`.
 - [x] Exact frame stepping, J/K/L shuttle, loop range, 23.976 and 24 fps, WebAudio with the frame clock
 - [x] Scrub proxy shown while dragging, full frame a moment later
 - [x] Exact-frame test: every frame of a frame-numbered chart checked by pixel (Playwright)
-- [ ] On real hardware: ProRes 4444 and high-bitrate H.264 proxies made on the Mac Studio and a Windows PC (encode speed), played in WKWebView and WebView2 (smoothness at 1080p, color match, audio sync)
+- [x] On real hardware: 1080p and UHD ProRes 4444 and high-bitrate H.264 (`scripts/make-hardware-media.mjs`, `src/selftest/hardware.ts`). Mac Studio: a 12 s clip is prepared in 3 to 6 s, color within 5 of 255 in the app; no skipped frames and sound within about 20 ms of the picture in headless WebKit (the screen was locked). Windows (GitHub's machine, no graphics card, in the app): 4 to 16 s a clip, color within 13, no skipped frames, sound within 20 ms
+- [ ] The same on a Windows workstation with a graphics card (NVENC, Quick Sync, AMF): Actions > Windows check covers everything else
 
 ## 0.1 Review on your own folder
 
