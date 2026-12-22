@@ -4,10 +4,12 @@
 // shot and version, measures each cold (just opened) and warm (8 s later),
 // and writes cerno-bench-<label>-<time>.json into the Forme pairing folder's
 // files/. A label starting with "versions" checks how files are grouped instead
-// (versions.ts). Never in a release build: main.tsx loads it only when the label is set.
+// (versions.ts), one starting with "hardware" playback, color and sound
+// (hardware.ts). Never in a release build: main.tsx loads it only when the label is set.
 
 import { getBackend } from "../ipc.js";
 import { scrubBench } from "./bench.js";
+import { listen, runHardware } from "./hardware.js";
 import { runVersions } from "./versions.js";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -24,8 +26,11 @@ const all = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)];
 const ready = () => document.querySelector<HTMLElement>("[data-testid=frame-canvas]")?.dataset.ready === "yes";
 
 export async function run(label: string) {
-  const want = String(import.meta.env.VITE_CERNO_SELFTEST_LABELS ?? "").split(",").filter(Boolean);
+  const want = String(import.meta.env.VITE_CERNO_SELFTEST_LABELS ?? "")
+    .split(",")
+    .filter(Boolean);
   const out: Record<string, unknown> & { items: unknown[] } = { label, app: __APP_VERSION__, agent: navigator.userAgent, started: new Date().toISOString(), items: [] };
+  if (label.startsWith("hardware")) listen();
   try {
     if (label.startsWith("versions")) {
       await runVersions(out);
@@ -34,6 +39,11 @@ export async function run(label: string) {
     }
     await until(() => all("[data-testid=shot-list] .shot").length > 0);
     await sleep(3000);
+    if (label.startsWith("hardware")) {
+      await runHardware(out, until);
+      out.done = true;
+      return;
+    }
     const shots = all("[data-testid=shot-list] .shot").length;
     for (let s = 0; s < shots; s += 1) {
       all("[data-testid=shot-list] .shot")[s]?.click();
@@ -60,6 +70,7 @@ export async function run(label: string) {
     out.error = String(e);
   } finally {
     out.finished = new Date().toISOString();
+    (window as unknown as { cernoSelftest?: unknown }).cernoSelftest = out;
     const backend = await getBackend();
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     await backend.writeInto("forme:files", `cerno-bench-${label}-${stamp}.json`, new TextEncoder().encode(JSON.stringify(out, null, 2)));
