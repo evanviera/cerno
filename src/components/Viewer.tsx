@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { MediaMeta, Stroke } from "../types";
+import type { Drawing } from "./useDrawing";
 import { useBuffered, type LoadedMedia } from "../player/useMedia.js";
 import type { PlayerState } from "../player/player";
 import type { Note } from "../lib/state";
-import { drawingsAt } from "../lib/state.js";
-import { DrawLayer, type Dot, type Layer, type Tool } from "./DrawLayer.js";
+import { drawingsAt, ghostsAt } from "../lib/state.js";
+import { DrawLayer, isPen, type Dot, type Layer } from "./DrawLayer.js";
 import { FrameView, type Rect } from "./FrameView.js";
 import { Timeline, type Tick } from "./Timeline.js";
 import { Guides } from "./Guides.js";
@@ -34,16 +35,18 @@ interface Props {
   state: PlayerState | null;
   notes: Note[];
   activeNote: string | null;
-  pending: Stroke[];
-  tool: Tool;
+  drawing: Drawing;
   color: string;
   width: number;
   hold: number;
-  ghost: boolean;
+  /** Faint drawings from nearby frames while drawing: how many each side (0 for none). */
+  ghosts: number;
   strip: string | null;
   compare: CompareState | null;
   live?: { layers: Layer[]; dots: Dot[]; others: { key: string; frame: number; color: string }[] };
   onStroke: (s: Stroke) => void;
+  /** The eraser or move tool landed on this note's drawing: start changing it, if it's yours. */
+  onEditDrawing: (noteId: string) => boolean;
   onDrawing?: (s: Stroke | null) => void;
   onPointer?: (p: { x: number; y: number } | null) => void;
   onSeek: (frame: number, drag: boolean) => void;
@@ -70,7 +73,8 @@ function useFollow(main: LoadedMedia, other: LoadedMedia | null, frame: number, 
 }
 
 export function Viewer(props: Props) {
-  const { media, meta, state, notes, activeNote, pending, tool, color, width, hold, ghost, strip, compare, live } = props;
+  const { media, meta, state, notes, activeNote, drawing, color, width, hold, strip, compare, live } = props;
+  const { tool } = drawing;
   const frame = state?.frame ?? 0;
   useFollow(media, compare?.media ?? null, frame, compare?.offset ?? 0);
   const buffer = useBuffered(media.player);
@@ -147,20 +151,36 @@ export function Viewer(props: Props) {
     }
   };
 
-  const shown = drawingsAt(notes, frame, hold);
-  const layers: Layer[] = shown.map((n) => ({ key: n.id, strokes: n.drawing, opacity: n.id === activeNote || shown.length === 1 ? 1 : 0.85 }));
-  if (ghost && tool && tool !== "pointer") {
-    // faint drawings from the frames just before and after, for drawing over motion
-    for (const n of notes) if (n.drawing.length && Math.abs(n.frame - frame) <= 3 && !shown.includes(n)) layers.push({ key: `g${n.id}`, strokes: n.drawing, opacity: 0.25 });
-  }
-  if (pending.length) layers.push({ key: "pending", strokes: pending });
+  // A note whose drawing is being changed shows as the drawing in progress, on its own frames.
+  const changing = drawing.note;
+  const fps = meta.fps[1] ? meta.fps[0] / meta.fps[1] : 24;
+  const saved = changing ? notes.filter((n) => n.id !== changing.id) : notes;
+  const shown = drawingsAt(saved, frame, hold, fps);
+  const layers: Layer[] = shown.map((n) => ({ key: n.id, strokes: n.drawing, opacity: n.id === activeNote || shown.length === 1 ? 1 : 0.85, saved: true }));
+  if (isPen(tool)) for (const g of ghostsAt(saved, frame, shown, props.ghosts, fps)) layers.push({ key: `g${g.note.id}`, strokes: g.note.drawing, opacity: g.opacity });
+  const own = changing && (frame < changing.frame || frame > (changing.frameEnd ?? changing.frame)) ? undefined : drawing.strokes;
   if (live) layers.push(...live.layers);
 
   const ticks: Tick[] = notes.map((n) => ({ id: n.id, frame: n.frame, frameEnd: n.frameEnd, resolved: !!n.resolved, client: n.client }));
   const overlay = (r: Rect) => (
     <>
       <Guides rect={r} prefs={props.guides} />
-      <DrawLayer rect={r} layers={layers} tool={tool} color={color} width={width} onStroke={props.onStroke} onDrawing={props.onDrawing} onPointer={props.onPointer} dots={live?.dots} />
+      <DrawLayer
+        rect={r}
+        layers={layers}
+        own={own}
+        selected={drawing.selected}
+        tool={tool}
+        color={color}
+        width={width}
+        onStroke={props.onStroke}
+        onChange={drawing.change}
+        onSelect={drawing.select}
+        onEditSaved={props.onEditDrawing}
+        onDrawing={props.onDrawing}
+        onPointer={props.onPointer}
+        dots={live?.dots}
+      />
     </>
   );
   const other = (r: Rect) => <Guides rect={r} prefs={props.guides} />;

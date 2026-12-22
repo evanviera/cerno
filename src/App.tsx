@@ -8,6 +8,7 @@ import { parseCernoLink } from "./lib/pairing.js";
 import { ProjectScreen } from "./components/ProjectScreen.js";
 import { FirstRun } from "./components/FirstRun.js";
 import { Settings } from "./components/Settings.js";
+import { Shortcuts } from "./components/Shortcuts.js";
 import { UpdateBar } from "./components/UpdateBar.js";
 
 export default function App() {
@@ -16,6 +17,7 @@ export default function App() {
   const [secret, setSecret] = useState<string | null>(null);
   const [prefs, setPrefsState] = useState<Prefs>(loadPrefs);
   const [settings, setSettings] = useState(false);
+  const [keys, setKeys] = useState(false);
   const [link, setLink] = useState<{ media: string; frame: number } | null>(null);
 
   useEffect(() => {
@@ -87,6 +89,7 @@ export default function App() {
     return backend.on("menu", (cmd) => {
       if (cmd === "open-folder") void pick();
       if (cmd === "settings") setSettings(true);
+      if (cmd === "shortcuts") setKeys(true);
     });
   }, [backend, pick]);
 
@@ -113,12 +116,14 @@ export default function App() {
           prefs={prefs}
           setPrefs={setPrefs}
           onSettings={() => setSettings(true)}
+          onKeys={() => setKeys(true)}
           onOpenFolder={() => void pick()}
           onConfig={saveConfig}
           link={link}
         />
       )}
       {settings && <Settings config={config} prefs={prefs} onConfig={saveConfig} onPrefs={setPrefs} onClose={() => setSettings(false)} />}
+      {keys && <Shortcuts onClose={() => setKeys(false)} />}
       <UpdateBar backend={backend} />
     </>
   );

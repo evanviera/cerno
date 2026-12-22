@@ -41,6 +41,8 @@ export interface Live {
   give(peer: string): void;
   pointer(p: { x: number; y: number } | null): void;
   drawing(s: Stroke | null): void;
+  /** The drawing in progress, whole, after each finished stroke or change. */
+  sheet(strokes: Stroke[]): void;
   clearLive(): void;
   overlay: { layers: Layer[]; dots: Dot[]; others: { key: string; frame: number; color: string }[] } | undefined;
   banner: React.ReactNode;
@@ -55,6 +57,7 @@ export function useLive(o: LiveOptions): Live {
   const [asks, setAsks] = useState<string[]>([]);
   const [pointers, setPointers] = useState<Map<string, { media: string; x: number; y: number }>>(new Map());
   const [strokes, setStrokes] = useState<Map<string, { media: string; stroke: Stroke }>>(new Map());
+  const [sheets, setSheets] = useState<Map<string, { media: string; strokes: Stroke[] }>>(new Map());
   const client = useRef<LiveClient | null>(null);
   const last = useRef<Extract<LiveMsg, { t: "state" }> | null>(null);
   const clock = useRef<ClockSample[]>([]);
@@ -86,6 +89,7 @@ export function useLive(o: LiveOptions): Live {
             next.delete(m.peer);
             return next;
           });
+          setSheets((prev) => new Map([...prev].filter(([k]) => k !== m.peer)));
           break;
         case "ping":
           if (m.to === me) send({ t: "pong", peer: me, to: m.peer, id: m.id, t0: m.t0, t1: Date.now() });
@@ -118,6 +122,14 @@ export function useLive(o: LiveOptions): Live {
           setStrokes((prev) => {
             const next = new Map(prev);
             if (m.stroke) next.set(m.peer, { media: m.media, stroke: m.stroke });
+            else next.delete(m.peer);
+            return next;
+          });
+          break;
+        case "sheet":
+          setSheets((prev) => {
+            const next = new Map(prev);
+            if (Array.isArray(m.strokes) && m.strokes.length) next.set(m.peer, { media: m.media, strokes: m.strokes.slice(0, 500) });
             else next.delete(m.peer);
             return next;
           });
@@ -265,13 +277,17 @@ export function useLive(o: LiveOptions): Live {
     throttle.current = now;
     send({ t: "stroke", peer: me, media: o.media, stroke: s });
   };
+  const sheet = (list: Stroke[]) => session && o.media && send({ t: "sheet", peer: me, media: o.media, strokes: list });
   const clearLive = () => session && o.media && send({ t: "stroke", peer: me, media: o.media, stroke: null });
 
   const list = [...peers.values()];
   const inSession = list.filter((p) => session && p.session === session);
   const overlay = session
     ? {
-        layers: [...strokes].filter(([, v]) => v.media === o.media).map(([k, v]) => ({ key: `live-${k}`, strokes: [v.stroke] })),
+        layers: [
+          ...[...sheets].filter(([, v]) => v.media === o.media).map(([k, v]) => ({ key: `sheet-${k}`, strokes: v.strokes })),
+          ...[...strokes].filter(([, v]) => v.media === o.media).map(([k, v]) => ({ key: `live-${k}`, strokes: [v.stroke] }))
+        ],
         dots: [...pointers].filter(([, v]) => v.media === o.media).map(([k, v]) => ({ key: k, x: v.x, y: v.y, label: peers.get(k)?.name ?? "", color: peers.get(k)?.color ?? personColor(k) })),
         others: []
       }
@@ -316,5 +332,5 @@ export function useLive(o: LiveOptions): Live {
     );
   }
 
-  return { status, peers: list, session, driving, following, driver: driverPeer, asks: askers, start, join, leave, end, ask, give, pointer, drawing, clearLive, overlay, banner };
+  return { status, peers: list, session, driving, following, driver: driverPeer, asks: askers, start, join, leave, end, ask, give, pointer, drawing, sheet, clearLive, overlay, banner };
 }

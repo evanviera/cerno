@@ -14,6 +14,8 @@ export type LiveMsg =
   | { t: "pong"; peer: string; to: string; id: number; t0: number; t1: number }
   | { t: "pointer"; peer: string; media: string; x: number | null; y: number | null }
   | { t: "stroke"; peer: string; media: string; stroke: Stroke | null }
+  /** The drawing in progress, whole: strokes finished but not saved yet (since 0.4). */
+  | { t: "sheet"; peer: string; media: string; strokes: Stroke[] }
   | { t: "ask"; peer: string }
   | { t: "give"; peer: string; to: string; session: string }
   | { t: "end"; peer: string; session: string };

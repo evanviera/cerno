@@ -2,6 +2,7 @@ import { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import type { MediaMeta } from "../types";
 import type { Note } from "../lib/state";
 import { timecodeAt } from "../lib/timecode.js";
+import { hint } from "../lib/keymap.js";
 import { Avatar } from "./Avatar.js";
 import { MentionText, useMentionPicker } from "./Mentions.js";
 import { noteMentions, type Teammate } from "../lib/mentions.js";
@@ -29,6 +30,12 @@ interface Props {
   onEdit: (n: Note, text: string) => void;
   onDelete: (n: Note) => void;
   onClearStrokes: () => void;
+  /** Change the drawing on one of your notes. */
+  onEditDrawing: (n: Note) => void;
+  /** The note whose drawing is being changed: the composer gives way to Save and Cancel. */
+  changing: Note | null;
+  onSaveDrawing: () => void;
+  onCancelDrawing: () => void;
   extra?: (n: Note) => React.ReactNode;
   /** People you can @mention (none on client links). */
   team?: Teammate[];
@@ -56,9 +63,10 @@ function NoteItem({
   onReply,
   onResolve,
   onEdit,
+  onEditDrawing,
   onDelete,
   extra
-}: { n: Note; meta: MediaMeta | null; me: string; active: boolean; faded?: boolean } & Pick<Props, "onSelect" | "onReply" | "onResolve" | "onEdit" | "onDelete" | "extra" | "team" | "myName">) {
+}: { n: Note; meta: MediaMeta | null; me: string; active: boolean; faded?: boolean } & Pick<Props, "onSelect" | "onReply" | "onResolve" | "onEdit" | "onEditDrawing" | "onDelete" | "extra" | "team" | "myName">) {
   const [reply, setReply] = useState("");
   const [replying, setReplying] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -125,6 +133,11 @@ function NoteItem({
               <button className="link" onClick={() => setEditing(n.text)}>
                 Edit
               </button>
+              {n.drawing.length > 0 && (
+                <button className="link" data-testid="edit-drawing" onClick={() => onEditDrawing(n)}>
+                  Edit drawing
+                </button>
+              )}
               <button className="link" onClick={() => onDelete(n)}>
                 Delete
               </button>
@@ -162,9 +175,9 @@ function NoteItem({
 }
 
 export const NotesPanel = forwardRef<NotesPanelHandle, Props>(function NotesPanel(props, ref) {
-  const { notes, earlier, meta, frame, loop, me, pendingStrokes, activeId, canWrite, onAdd, onClearStrokes } = props;
+  const { notes, earlier, meta, frame, loop, me, pendingStrokes, activeId, canWrite, changing, onAdd, onClearStrokes } = props;
   const { team = NO_TEAM, myName = "" } = props;
-  const handlers = { onSelect: props.onSelect, onReply: props.onReply, onResolve: props.onResolve, onEdit: props.onEdit, onDelete: props.onDelete, extra: props.extra, team, myName };
+  const handlers = { onSelect: props.onSelect, onReply: props.onReply, onResolve: props.onResolve, onEdit: props.onEdit, onEditDrawing: props.onEditDrawing, onDelete: props.onDelete, extra: props.extra, team, myName };
   const [text, setText] = useState("");
   const [range, setRange] = useState(false);
   const [show, setShow] = useState<"open" | "all" | "me">("all");
@@ -205,7 +218,7 @@ export const NotesPanel = forwardRef<NotesPanelHandle, Props>(function NotesPane
           <li className="empty">
             {!notes.length
               ? canWrite
-                ? "No notes yet. Press N to write one on this frame, or D to draw."
+                ? `No notes yet. ${hint("note") ? `Press ${hint("note")} to write one on this frame` : "Write one on this frame below"}${hint("draw") ? `, or ${hint("draw")} to draw` : ""}.`
                 : "No notes yet. You can write one once this is ready to review."
               : show === "me"
                 ? "No notes mention you here."
@@ -228,7 +241,25 @@ export const NotesPanel = forwardRef<NotesPanelHandle, Props>(function NotesPane
           ) : null
         )}
       </ul>
-      {canWrite && (
+      {canWrite && changing && (
+        <div className="composer" data-testid="changing-drawing">
+          <div className="composer-meta">
+            <span>
+              Changing your drawing on frame <b>{changing.frame + 1}</b>
+            </span>
+          </div>
+          {pendingStrokes === 0 && <div className="composer-strokes">{changing.text ? "Nothing is drawn. The note keeps its text." : "Nothing is drawn, so saving deletes the note."}</div>}
+          <div className="composer-row">
+            <button className="btn" onClick={props.onCancelDrawing}>
+              Cancel
+            </button>
+            <button className="btn is-primary" data-testid="save-drawing" onClick={props.onSaveDrawing}>
+              Save drawing
+            </button>
+          </div>
+        </div>
+      )}
+      {canWrite && !changing && (
         <div className="composer">
           <div className="composer-meta">
             <span>

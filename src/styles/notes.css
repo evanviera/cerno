@@ -208,6 +208,10 @@
   font-size: var(--ui-text-xs);
 }
 
+.composer-strokes .link {
+  font-size: inherit;
+}
+
 .composer textarea {
   width: 100%;
   min-height: 64px;

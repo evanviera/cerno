@@ -64,6 +64,92 @@ export function strokePath(s: Stroke, w: number, h: number): string {
   }
 }
 
+/** A text stroke's size on screen (estimated: the letters' real widths depend on the font). */
+function textSize(s: Stroke, h: number): { size: number; width: number } {
+  const size = Math.max(12, s.width * h * 6);
+  return { size, width: size * 0.56 * (s.text ?? "").length };
+}
+
+/** A stroke's bounds in a w×h box, in pixels, without its thickness. */
+export function strokeBox(s: Stroke, w: number, h: number): { x: number; y: number; w: number; h: number } {
+  if (s.tool === "text") {
+    const [x, y] = s.points[0] ?? [0, 0];
+    const t = textSize(s, h);
+    return { x: x * w, y: y * h - t.size * 0.8, w: t.width, h: t.size * 1.05 };
+  }
+  const xs = s.points.map((p) => p[0] * w);
+  const ys = s.points.map((p) => p[1] * h);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
+
+function toSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = dx * dx + dy * dy;
+  const t = len ? clamp01(((px - ax) * dx + (py - ay) * dy) / len) : 0;
+  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+}
+
+/** Whether the point (frame units) is on a stroke drawn in a w×h box, give or take `slack` pixels. */
+export function hitsStroke(s: Stroke, x: number, y: number, w: number, h: number, slack = 8): boolean {
+  if (!s.points.length) return false;
+  const px = x * w;
+  const py = y * h;
+  const near = slack + (s.width * h) / 2;
+  const box = strokeBox(s, w, h);
+  if (px < box.x - near || px > box.x + box.w + near || py < box.y - near || py > box.y + box.h + near) return false;
+  if (s.tool === "text") return true;
+  if (s.tool === "ellipse") {
+    const rx = Math.max(box.w / 2, 0.5);
+    const ry = Math.max(box.h / 2, 0.5);
+    const cx = box.x + rx;
+    const cy = box.y + ry;
+    const around = Array.from({ length: 49 }, (_, i) => [cx + rx * Math.cos((i * Math.PI) / 24), cy + ry * Math.sin((i * Math.PI) / 24)]);
+    return around.some(([ax, ay], i) => i > 0 && toSegment(px, py, around[i - 1][0], around[i - 1][1], ax, ay) <= near);
+  }
+  let pts = s.points.map(([a, b]) => [a * w, b * h]);
+  if (s.tool === "rect") {
+    const [[x1, y1], [x2, y2]] = [pts[0], pts[pts.length - 1]];
+    pts = [
+      [x1, y1],
+      [x2, y1],
+      [x2, y2],
+      [x1, y2],
+      [x1, y1]
+    ];
+  }
+  if (pts.length === 1) return Math.hypot(px - pts[0][0], py - pts[0][1]) <= near;
+  return pts.some(([ax, ay], i) => i > 0 && toSegment(px, py, pts[i - 1][0], pts[i - 1][1], ax, ay) <= near);
+}
+
+/** The stroke on top at a point, or -1. */
+export function strokeAt(strokes: Stroke[], x: number, y: number, w: number, h: number, slack?: number): number {
+  for (let i = strokes.length - 1; i >= 0; i -= 1) if (hitsStroke(strokes[i], x, y, w, h, slack)) return i;
+  return -1;
+}
+
+/** Every stroke the pointer passed over going from one point to the next (a fast drag skips a long way between events). */
+export function strokesAcross(strokes: Stroke[], from: [number, number], to: [number, number], w: number, h: number): number[] {
+  const steps = Math.max(1, Math.ceil(Math.hypot((to[0] - from[0]) * w, (to[1] - from[1]) * h) / 6));
+  const out = new Set<number>();
+  for (let i = 0; i <= steps; i += 1) {
+    const hit = strokeAt(strokes, from[0] + ((to[0] - from[0]) * i) / steps, from[1] + ((to[1] - from[1]) * i) / steps, w, h);
+    if (hit >= 0) out.add(hit);
+  }
+  return [...out];
+}
+
+/** A stroke moved by (dx, dy) frame units, kept whole and inside the frame. */
+export function moveStroke(s: Stroke, dx: number, dy: number): Stroke {
+  const xs = s.points.map((p) => p[0]);
+  const ys = s.points.map((p) => p[1]);
+  const mx = Math.max(-Math.min(...xs), Math.min(1 - Math.max(...xs), dx));
+  const my = Math.max(-Math.min(...ys), Math.min(1 - Math.max(...ys), dy));
+  return { ...s, points: s.points.map(([x, y]) => [round(x + mx), round(y + my)]) };
+}
+
 /** Draw strokes onto a canvas (exports, Limn cards, Locus frames). */
 export function paintStrokes(ctx: CanvasRenderingContext2D, strokes: Stroke[], w: number, h: number, alpha = 1) {
   ctx.save();

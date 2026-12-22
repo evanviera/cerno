@@ -3,6 +3,7 @@ import type { MediaItem, Shot } from "../types";
 import type { Note, ReviewList } from "../lib/state";
 import type { Player } from "../player/player";
 import type { Project } from "./useProject";
+import { hint } from "../lib/keymap.js";
 import { Menu } from "./TopBar.js";
 import { ExportMenu } from "./ExportMenu.js";
 import { SuiteActions, type Suite } from "./SuiteActions.js";
@@ -78,7 +79,7 @@ export function MoreMenu({ backend, root, project, item, shot, list, frame, note
             Open another folder…
           </button>
           <button className="menu-item" onClick={() => (onKeys(), close())}>
-            Keyboard shortcuts <kbd>?</kbd>
+            Keyboard shortcuts <kbd>{hint("help")}</kbd>
           </button>
           <button className="menu-item" onClick={() => (onSettings(), close())}>
             Settings…

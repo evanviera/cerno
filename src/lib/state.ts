@@ -222,7 +222,48 @@ export function notesAt(notes: Note[], frame: number, hold = 0): Note[] {
   return notes.filter((n) => frame >= n.frame && frame <= (n.frameEnd ?? n.frame + hold));
 }
 
-/** Drawings to show on a frame: a note's drawing stays for its range (or `hold` frames). */
-export function drawingsAt(notes: Note[], frame: number, hold: number): Note[] {
-  return notes.filter((n) => n.drawing.length > 0 && frame >= n.frame && frame <= (n.frameEnd ?? n.frame + hold));
+/** Hold setting: a drawing stays until the next one (or this many seconds, whichever comes first). */
+export const HOLD_NEXT = -1;
+export const HOLD_NEXT_SECONDS = 10;
+
+/**
+ * Drawings to show on a frame. A note on a range shows for the range. Others
+ * show for `hold` more frames, or with HOLD_NEXT until the next frame that
+ * has a drawing.
+ */
+export function drawingsAt(notes: Note[], frame: number, hold: number, fps = 24): Note[] {
+  const drawn = notes.filter((n) => n.drawing.length > 0);
+  const last = (n: Note) => {
+    if (n.frameEnd !== undefined) return n.frameEnd;
+    if (hold !== HOLD_NEXT) return n.frame + hold;
+    const next = drawn.reduce((a, x) => (x.frame > n.frame && x.frame < a ? x.frame : a), Infinity);
+    return Math.min(next - 1, n.frame + Math.round(fps * HOLD_NEXT_SECONDS));
+  };
+  return drawn.filter((n) => frame >= n.frame && frame <= last(n));
+}
+
+export interface Ghost {
+  note: Note;
+  /** How faint: 0–1. */
+  opacity: number;
+}
+
+/**
+ * The drawings nearest this frame that aren't on it, for drawing over motion:
+ * up to `each` frames that have one on either side, within a second, fainter
+ * the farther away they are in line.
+ */
+export function ghostsAt(notes: Note[], frame: number, shown: Note[], each: number, fps = 24): Ghost[] {
+  const near = notes.filter((n) => n.drawing.length > 0 && !shown.includes(n) && Math.abs(n.frame - frame) <= Math.round(fps));
+  const out: Ghost[] = [];
+  for (const side of [-1, 1]) {
+    const frames = [...new Set(near.filter((n) => Math.sign(n.frame - frame) === side).map((n) => n.frame))].sort((a, b) => side * (a - b)).slice(0, each);
+    frames.forEach((f, i) => near.filter((n) => n.frame === f).forEach((note) => out.push({ note, opacity: 0.3 / (i + 1) })));
+  }
+  return out;
+}
+
+/** The nearest note after (1) or before (-1) a frame. */
+export function noteBeside(notes: Note[], frame: number, dir: 1 | -1): Note | undefined {
+  return [...notes].sort((a, b) => dir * (a.frame - b.frame)).find((n) => dir * (n.frame - frame) > 0);
 }
