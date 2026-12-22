@@ -52,18 +52,28 @@ export function listen() {
     return connect.call(this, to === this.context.destination ? meter(this.context) : to, ...rest);
   } as typeof AudioNode.prototype.connect;
   const Native = window.Audio;
+  const ctx = new AudioContext();
+  const wake = () => void ctx.resume();
+  // On the click itself: a browser lets sound start there and nowhere else.
+  window.addEventListener("click", wake, true);
   window.Audio = function () {
     const el = new Native();
     el.crossOrigin = "anonymous";
-    const ctx = new AudioContext();
     const source = ctx.createMediaElementSource(el);
     source.connect(ctx.destination);
     // Held on to, or it's collected and the meter goes quiet.
     sources.push(source);
-    el.addEventListener("play", () => void ctx.resume());
+    el.addEventListener("play", wake);
     return el;
   } as unknown as typeof Audio;
 }
+
+/** A real click where there's someone to make one (scripts/hardware-in-browser.mjs). */
+const press = async (button: HTMLElement) => {
+  const real = (window as unknown as { cernoPress?: () => Promise<void> }).cernoPress;
+  if (real) await real();
+  else button.click();
+};
 
 /** Plays for `ms` and reports what reached the screen and the speakers. */
 async function play(ms: number, fps: number) {
@@ -104,9 +114,9 @@ async function play(ms: number, fps: number) {
     if (on) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
-  button.click();
+  await press(button);
   await sleep(ms);
-  button.click();
+  await press(button);
   on = false;
   watch.disconnect();
   await sleep(400);

@@ -171,8 +171,9 @@ test("a client reviews from a link, and answers come back", async ({ page, brows
   await expect(client.locator(".replies")).toContainText("Yes, in v004.", { timeout: 60_000 });
 });
 
-test("a link opens its frame once, copies as a web link, and says so when the folder isn't here", async ({ page, context }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+test("a link opens its frame once, copies as a web link, and says so when the folder isn't here", async ({ page, context, browserName }) => {
+  // WebKit has no permission for writing: it always may, on a click.
+  await context.grantPermissions(browserName === "chromium" ? ["clipboard-read", "clipboard-write"] : ["clipboard-read"]);
   const project = "project_00000000000000d1";
   await page.addInitScript((id) => {
     localStorage.setItem("cerno:mock:file:/demo/Lamplight shots:cerno-data/project.json", JSON.stringify({ format: 1, id, name: "Lamplight shots", live: "0".repeat(64) }));

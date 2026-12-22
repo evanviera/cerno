@@ -49,12 +49,11 @@ const server = createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 
-const b = await playwright[browser].launch({
-  executablePath: (browser === "chromium" && process.env.PW_CHROMIUM) || undefined,
-  args: browser === "chromium" ? ["--autoplay-policy=no-user-gesture-required"] : []
-});
+const b = await playwright[browser].launch({ executablePath: (browser === "chromium" && process.env.PW_CHROMIUM) || undefined });
 const page = await b.newPage({ viewport: { width: 1440, height: 868 } });
 page.on("pageerror", (e) => console.error(e.message));
+// Sound only starts on a real click; the app's own window has no such rule.
+await page.exposeFunction("cernoPress", () => page.getByTestId("play").click());
 await page.goto(`http://127.0.0.1:${server.address().port}/`);
 await page.getByTestId("your-name").fill("Test");
 await page.getByTestId("your-name").press("Enter");

@@ -24,7 +24,7 @@ async function openLong(page: Page) {
   await expect(page.getByTestId("frame-canvas").first()).toHaveAttribute("data-ready", "yes");
 }
 
-test("a client plays a long cut while it downloads", async ({ page, browser }) => {
+test("a client plays a long cut while it downloads", async ({ page, browser, browserName }) => {
   await openLong(page);
   await page.getByTestId("share").click();
   await expect(page.locator(".dialog")).toContainText("45 MB");
@@ -42,11 +42,14 @@ test("a client plays a long cut while it downloads", async ({ page, browser }) =
     };
   });
   const client = await context.newPage();
-  const net = await context.newCDPSession(client);
   let got = 0;
-  net.on("Network.dataReceived", (e) => (got += e.dataLength));
-  await net.send("Network.enable");
-  await net.send("Network.emulateNetworkConditions", { offline: false, latency: 20, downloadThroughput: 3_000_000, uploadThroughput: 1_000_000 });
+  // Only Chromium can slow a connection down and count what comes through it.
+  if (browserName === "chromium") {
+    const net = await context.newCDPSession(client);
+    net.on("Network.dataReceived", (e) => (got += e.dataLength));
+    await net.send("Network.enable");
+    await net.send("Network.emulateNetworkConditions", { offline: false, latency: 20, downloadThroughput: 3_000_000, uploadThroughput: 1_000_000 });
+  }
   await client.goto(url);
   await client.getByTestId("client-name").fill("Dana");
   await client.getByTestId("client-name").press("Enter");

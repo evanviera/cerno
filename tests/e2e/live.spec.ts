@@ -57,7 +57,7 @@ test("a drawing in progress shows for everyone, and an undo takes it away", asyn
   }
   const strokes = other.getByTestId("draw-layer").locator("path");
   await expect(strokes).toHaveCount(2);
-  await lead.keyboard.press("Control+z");
+  await lead.keyboard.press("ControlOrMeta+z");
   await expect(strokes).toHaveCount(1);
   await lead.getByTestId("note-input").fill("Hotter here");
   await lead.getByTestId("note-input").press("Enter");
