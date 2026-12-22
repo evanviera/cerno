@@ -117,6 +117,12 @@ export class Eta {
   }
 }
 
+/** "5.4 GB", "820 MB". */
+export function sizeLabel(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1).replace(/\.0$/, "")} GB`;
+  return `${bytes > 0 ? Math.max(1, Math.round(bytes / 1024 ** 2)) : 0} MB`;
+}
+
 /** "about 3 min left", "under a minute left", "1 h 20 min left". */
 export function etaLabel(seconds: number | undefined): string {
   if (seconds === undefined) return "";

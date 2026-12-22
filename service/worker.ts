@@ -1,23 +1,28 @@
 import { DurableObject } from "cloudflare:workers";
-import type { NoteBox, ShareRecord, ShareStore } from "./core";
-import { handleApi, MAX_LIVE_MSG, MAX_NOTES, ROOM, viewerPage } from "./core.js";
+import type { Held, NoteBox, Piece, ShareRecord, ShareStore } from "./core";
+import { accountsOf, handleApi, heldBytes, hold, MAX_LIVE_MSG, MAX_NOTES, ROOM, UNFINISHED_MS, viewerPage } from "./core.js";
 
 // Cerno's review service on Cloudflare (review.forme.md):
 //   /live/<room>  live sessions: one Durable Object per room, WebSocket hibernation, nothing kept
 //   /api/...      client links: one Durable Object per link (record + sealed notes), files in R2
+//                 (and one per team and per person, for how much their links hold)
 //   /s/<id>       the viewer page (static assets built from viewer.html)
-// Every link takes itself down at its expiry with a Durable Object alarm.
+// Every link takes itself down at its expiry with a Durable Object alarm, and
+// so does one whose upload was never finished, after a day.
 // Deploy: see service/README.md.
 
 interface Env {
   LIVE: DurableObjectNamespace<LiveRoom>;
   SHARES: DurableObjectNamespace<ShareBox>;
+  LEDGER: DurableObjectNamespace<Ledger>;
   FILES: R2Bucket;
   ASSETS: Fetcher;
   /** The Forme account service, whose key checks who made a link (wrangler.toml [vars]). */
   ACCOUNTS_URL?: string;
   /** Pin the account service's public key instead of fetching it (optional). */
   ACCOUNTS_KEY?: string;
+  /** GB one team's links may hold together (wrangler.toml [vars]); core.ts has the default. */
+  TEAM_CAP_GB?: string;
 }
 
 const LIVE_PATH = /^\/live\/([0-9a-f]{32})$/;
@@ -44,6 +49,10 @@ function box(env: Env, id: string) {
   return env.SHARES.get(env.SHARES.idFromName(id));
 }
 
+function ledger(env: Env, account: string) {
+  return env.LEDGER.get(env.LEDGER.idFromName(account));
+}
+
 /** Records and notes in the link's Durable Object, files straight to and from R2. */
 function store(env: Env): ShareStore {
   return {
@@ -54,25 +63,41 @@ function store(env: Env): ShareStore {
       await env.FILES.put(`${id}/${name}/${part}`, body);
       await box(env, id).setPart(name, part, body.byteLength);
     },
-    async getFile(id, name, parts) {
-      if (parts === 1) return (await env.FILES.get(`${id}/${name}/0`))?.body ?? null;
-      const first = await env.FILES.head(`${id}/${name}/0`);
-      if (!first) return null;
+    async getPieces(id, name, pieces) {
+      const open = async (p: Piece) => (await env.FILES.get(`${id}/${name}/${p.part}`, { range: { offset: p.offset, length: p.length } }))?.body ?? null;
+      const first = pieces.length ? await open(pieces[0]) : null;
+      if (!first || pieces.length === 1) return first;
       let i = 0;
+      let reader: ReadableStreamDefaultReader<Uint8Array> = first.getReader();
       return new ReadableStream({
         async pull(ctrl) {
-          if (i >= parts) return ctrl.close();
-          const obj = await env.FILES.get(`${id}/${name}/${i++}`);
-          if (!obj) return ctrl.error(new Error("missing part"));
-          const reader = obj.body.getReader();
           for (;;) {
             const { done, value } = await reader.read();
-            if (done) break;
-            ctrl.enqueue(value);
+            if (!done) return ctrl.enqueue(value);
+            if (++i >= pieces.length) return ctrl.close();
+            const next = await open(pieces[i]);
+            if (!next) return ctrl.error(new Error("missing part"));
+            reader = next.getReader();
           }
-        }
+        },
+        cancel: (why) => reader.cancel(why)
       });
     },
+    async reserve(rec, cap) {
+      const got: string[] = [];
+      let used = 0;
+      for (const a of accountsOf(rec)) {
+        const r = await ledger(env, a).reserve(rec.id, rec.size, rec.expires, cap);
+        if (!r.ok) {
+          for (const g of got) await ledger(env, g).release(rec.id);
+          return r;
+        }
+        got.push(a);
+        used = Math.max(used, r.used);
+      }
+      return { ok: true, used };
+    },
+    used: (account) => ledger(env, account).used(),
     remove: (id) => box(env, id).destroy(),
     addNote: (id, b, team) => box(env, id).addNote(b, team),
     notes: (id, after) => box(env, id).notes(after)
@@ -94,7 +119,8 @@ export default {
       } catch {
         if (request.method === "POST" && url.pathname === "/api/shares") return Response.json({ error: "Sign-in is down for a moment. Try again soon." }, { status: 503, headers: { "access-control-allow-origin": "*" } });
       }
-      return handleApi(request, store(env), { accountsKey: key });
+      const gb = Number(env.TEAM_CAP_GB);
+      return handleApi(request, store(env), { accountsKey: key, teamCap: gb > 0 ? gb * 1024 ** 3 : undefined });
     }
     if (VIEW_PATH.test(url.pathname)) {
       const page = await env.ASSETS.fetch(new Request(new URL("/viewer.html", url)));
@@ -147,13 +173,15 @@ export class ShareBox extends DurableObject<Env> {
   async create(rec: ShareRecord): Promise<boolean> {
     if (await this.get()) return false;
     await this.ctx.storage.put("rec", rec);
-    await this.ctx.storage.setAlarm(rec.expires);
+    await this.ctx.storage.setAlarm(Math.min(rec.expires, Date.now() + UNFINISHED_MS));
     return true;
   }
 
   async setReady(): Promise<void> {
     const rec = await this.get();
-    if (rec) await this.ctx.storage.put("rec", { ...rec, ready: true });
+    if (!rec) return;
+    await this.ctx.storage.put("rec", { ...rec, ready: true });
+    await this.ctx.storage.setAlarm(rec.expires);
   }
 
   async setPart(name: string, part: number, size: number): Promise<void> {
@@ -162,6 +190,7 @@ export class ShareBox extends DurableObject<Env> {
     const sizes = [...(rec.files[name] ?? [])];
     sizes[part] = size;
     await this.ctx.storage.put("rec", { ...rec, files: { ...rec.files, [name]: sizes } });
+    if (!rec.ready) await this.ctx.storage.setAlarm(Math.min(rec.expires, Date.now() + UNFINISHED_MS));
   }
 
   async addNote(b: string, team: boolean): Promise<number | null> {
@@ -185,6 +214,7 @@ export class ShareBox extends DurableObject<Env> {
         if (page.objects.length) await this.env.FILES.delete(page.objects.map((o) => o.key));
         cursor = page.truncated ? page.cursor : undefined;
       } while (cursor);
+      for (const a of accountsOf(rec)) await ledger(this.env, a).release(rec.id);
     }
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
@@ -192,5 +222,28 @@ export class ShareBox extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     await this.destroy();
+  }
+}
+
+/** How much one team's (or one person's) links hold together: each link's size, until it's gone. */
+export class Ledger extends DurableObject<Env> {
+  private async held(): Promise<Held> {
+    return (await this.ctx.storage.get<Held>("held")) ?? {};
+  }
+
+  async reserve(id: string, size: number, expires: number, cap: number): Promise<{ ok: boolean; used: number }> {
+    const r = hold(await this.held(), id, size, expires, cap, Date.now());
+    if (r.ok) await this.ctx.storage.put("held", r.held);
+    return { ok: r.ok, used: r.used };
+  }
+
+  async release(id: string): Promise<void> {
+    const { [id]: _gone, ...rest } = await this.held();
+    if (Object.keys(rest).length) await this.ctx.storage.put("held", rest);
+    else await this.ctx.storage.deleteAll();
+  }
+
+  async used(): Promise<number> {
+    return heldBytes(await this.held(), Date.now());
   }
 }

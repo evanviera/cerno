@@ -13,7 +13,7 @@ const port = Number(process.env.PORT ?? 8790);
 const viewerDir = resolve(process.env.VIEWER_DIR ?? "dist-viewer");
 const store = new MemoryStore();
 const hub = new LiveHub();
-const env = { accountsKey: process.env.ACCOUNTS_KEY || undefined };
+const env = { accountsKey: process.env.ACCOUNTS_KEY || undefined, teamCap: process.env.TEAM_CAP_GB ? Number(process.env.TEAM_CAP_GB) * 1024 ** 3 : undefined };
 
 const types: Record<string, string> = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".json": "application/json" };
 

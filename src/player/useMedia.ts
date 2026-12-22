@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { MediaMeta } from "../types";
 import { STREAM_AUDIO_SECONDS, type AudioInput } from "./audio.js";
+import { canStreamSound } from "./segments.js";
 import { memorySource, type ByteSource } from "./bytes.js";
 import { Player } from "./player.js";
 
@@ -63,8 +64,10 @@ export function useMedia(loader: MediaLoader | null): LoadedMedia {
         const buf = await loader.bytes(file);
         return buf ? memorySource(buf) : null;
       };
-      const [review, scrub] = await Promise.all([open("review.mp4"), meta.scrub === false ? null : open("scrub.mp4")]);
+      const review = await open("review.mp4");
       if (!review) throw new Error("The review copy isn't here yet. It may still be syncing.");
+      // From a link, the scrub copy comes once there's a picture (below), so the two don't share the connection.
+      const scrub = review.remote || meta.scrub === false ? null : await open("scrub.mp4");
       player = await Player.load({ review, scrub, fps: meta.fps, frames: meta.frames, audio: meta.hasAudio ? await audioFor(loader, review) : null }, { maxFrames: loader.maxFrames, lean: loader.lean });
       if (dead) {
         player.destroy();
@@ -102,14 +105,20 @@ export function useMedia(loader: MediaLoader | null): LoadedMedia {
 
 /**
  * Where the sound comes from. Copies made since 0.1.1 have it on its own
- * (audio.m4a); older ones, and client links, only inside review.mp4. Short
- * items decode it once; long ones stream it through a media element.
+ * (audio.m4a); older ones, and links made before 0.4, only inside review.mp4. Short
+ * items decode it once; long ones stream it through a media element, which a
+ * client's browser feeds from the sealed file as it plays.
  */
 async function audioFor(loader: MediaLoader, review: ByteSource): Promise<AudioInput | null> {
   const meta = loader.meta;
   const seconds = (meta.frames * meta.fps[1]) / meta.fps[0];
   const url = loader.streamUrl?.(meta.audio ?? "review.mp4") ?? null;
   if (seconds > STREAM_AUDIO_SECONDS && url) return { kind: "stream", url };
+  if (seconds > STREAM_AUDIO_SECONDS && meta.audio && loader.source && canStreamSound()) {
+    const { source } = loader;
+    const file = meta.audio;
+    return { kind: "feed", open: () => source(file) };
+  }
   const own = meta.audio ? await loader.bytes(meta.audio) : null;
   if (seconds > STREAM_AUDIO_SECONDS) {
     const bytes = own ?? (await review.read(0, review.size));

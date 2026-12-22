@@ -644,6 +644,22 @@ button.timeline-read:hover {
   cursor: pointer;
 }
 
+/* Only when it lasts: a short wait looks like nothing at all. */
+.stage-waiting {
+  position: absolute;
+  bottom: var(--ui-space-5);
+  left: var(--ui-space-5);
+  z-index: 4;
+  padding: var(--ui-space-2) var(--ui-space-4);
+  color: var(--ui-text);
+  font-size: var(--ui-text-xs);
+  background: var(--ui-surface-raised);
+  border: 1px solid var(--ui-border-soft);
+  border-radius: var(--ui-radius-sm);
+  opacity: 0;
+  animation: frame-wait-in 0.2s ease 0.35s forwards;
+}
+
 .zoom-chip:hover {
   color: var(--ui-text-strong);
 }

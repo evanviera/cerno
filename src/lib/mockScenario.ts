@@ -7,7 +7,7 @@ import type { FileEntry, MediaCheck, ProxyProgress, QueuedJob } from "../types";
 // one, and a pretend maker works through the line. "versions" adds files whose
 // names make versions hard to tell; "lookalike" a new version that differs from
 // the last one only in the middle. "cloud" keeps the demo's review copies online
-// only until a live session fetches them.
+// only until a live session fetches them. "long" adds a six-minute cut.
 
 const EXTRA: { file: FileEntry; id: string; verdict: MediaCheck["verdict"]; reason?: string }[] = [
   { file: { path: "sh040/sh040_comp_v001.mov", size: 900_000_000, mtime: 1797340000000, local: true }, id: "aa00000000000001", verdict: "ok" },
@@ -46,13 +46,17 @@ export function tellApart(paths: string[]): boolean {
   return true;
 }
 
+const LONG = { path: "qa/long_cut_v001.mov", id: "dd00000000000001" };
+
 export function extraFiles(): FileEntry[] {
+  if (scenario() === "long") return [{ path: LONG.path, size: 900_000_000, mtime: 1797340000000, local: true }];
   if (scenario() === "lookalike") return [{ path: LOOKALIKE.path, size: 50_000_000, mtime: 1797340000000, local: true }];
   if (scenario() === "versions") return MESSY.map((m, i) => ({ path: m.path, size: 50_000_000 + parseInt(m.id.slice(-2) || "99", 16), mtime: 1797340000000 + i, local: m.local ?? true }));
   return scenario() === "pending" ? EXTRA.map((e) => e.file) : [];
 }
 
 export function extraIds(ids: Record<string, string>): Record<string, string> {
+  if (scenario() === "long") return { [LONG.path]: LONG.id };
   if (scenario() === "lookalike") return { [LOOKALIKE.path]: toldApart ? LOOKALIKE.id : ids[LOOKALIKE.like] };
   if (scenario() === "versions") return Object.fromEntries(MESSY.map((m) => [m.path, m.id]));
   return scenario() === "pending" ? Object.fromEntries(EXTRA.map((e) => [e.file.path, e.id])) : {};

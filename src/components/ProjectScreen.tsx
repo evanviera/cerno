@@ -204,7 +204,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
     setToast(t);
     window.setTimeout(() => setToast((c) => (c === t ? null : c)), 2600);
   };
-  const shares = useShares({ backend, project, config });
+  const shares = useShares({ backend, project, config, flash });
   const suite = useSuite({ backend, project, config, flash });
 
   // Stable, with ready/poster/newList below, so the shot list doesn't re-render with every frame.
@@ -424,7 +424,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
               <>
                 <SessionControls live={live} />
                 <button className="btn" data-testid="share" onClick={() => setDialog("share")}>
-                  Share
+                  {shares.job && !shares.job.made && !shares.job.error ? `Sharing ${Math.round(shares.job.p * 100)}%` : "Share"}
                 </button>
                 <MoreMenu
                   backend={backend}

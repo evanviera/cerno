@@ -59,7 +59,9 @@ test("erase, move, recolor, undo and redo strokes", async ({ page }) => {
   await expect(own(page)).not.toHaveAttribute("d", before!);
   await expect(page.locator(".stroke-box")).toBeVisible();
   const was = await own(page).getAttribute("stroke");
-  await page.locator(".swatch:not(.is-on)").first().click();
+  // At this width, color and thickness are behind one button.
+  await page.getByTestId("ink-menu").click();
+  await page.locator(".menu .swatch:not(.is-on)").first().click();
   await expect(own(page)).not.toHaveAttribute("stroke", was!);
   await page.keyboard.press("Delete");
   await expect(own(page)).toHaveCount(0);

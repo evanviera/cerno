@@ -1,6 +1,6 @@
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
+import { bytesToHex, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import type { MediaKind, MediaMeta } from "../types";
 import type { CernoEvent } from "./events";
 import type { Account } from "./account";
@@ -45,6 +45,11 @@ export interface ShareInfoPublic {
 export const fileName = (media: string, file: string) => `${media}.${file}`;
 export const MANIFEST = "manifest";
 
+/** Where a link's sealed file is. */
+export function fileUrl(service: string, id: string, name: string): string {
+  return `${service.replace(/\/$/, "")}/api/shares/${id}/files/${encodeURIComponent(name)}`;
+}
+
 /** Client notes are sealed with a key from the link alone (a password protects the media). */
 export function notesKey(linkKeyHex: string): Uint8Array {
   return hkdf(sha256, hexToBytes(linkKeyHex), new Uint8Array(), utf8ToBytes("cerno-notes-v1"), 32);
@@ -60,12 +65,20 @@ export function parseShareUrl(href: string): { id: string; key: string } | null 
   return m ? { id: m[1], key: m[2] } : null;
 }
 
+/** Worth trying again: the network or the service had a moment. */
+export class Hiccup extends Error {}
+
 async function call<T>(service: string, path: string, init: RequestInit = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${service.replace(/\/$/, "")}${path}`, init);
-  } catch {
-    throw new Error("Couldn't reach the review service. Check your connection.");
+  } catch (e) {
+    if (init.signal?.aborted) throw e;
+    throw new Hiccup("Couldn't reach the review service. Check your connection.");
+  }
+  if ([429, 500, 502, 503, 504].includes(res.status) || (res.status > 507 && res.status < 600)) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Hiccup(data.error ?? `The review service had a problem (${res.status}). Try again in a moment.`);
   }
   if (res.status === 410) throw new Error("This link has expired.");
   if (res.status === 404) throw new Error("This link doesn't exist (or was taken down).");
@@ -74,7 +87,21 @@ async function call<T>(service: string, path: string, init: RequestInit = {}): P
   return data;
 }
 
-export async function createShare(service: string, body: { id: string; expires: number; downloads: boolean; password: boolean; size: number }, account: Account | null, secret: string): Promise<{ token: string }> {
+/** What the service knows a project by, to count its links' storage: a hash of its live key, which only the folder has. */
+export function teamOf(liveKey: string): string {
+  return bytesToHex(sha256(utf8ToBytes(`cerno-team:${liveKey}`))).slice(0, 32);
+}
+
+/** How much this project's links hold now, and the most they may. Null if the service can't say. */
+export async function linkStorage(service: string, liveKey: string, account: Account | null, secret: string): Promise<{ used: number; cap: number } | null> {
+  const team = teamOf(liveKey);
+  const at = Date.now();
+  const body = { team, att: account?.att ?? null, device: publicKey(secret), at, sig: signText(`cerno-usage:${team}`, at, secret) };
+  const r = await call<{ used?: number; cap?: number }>(service, "/api/usage", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+  return r && typeof r.used === "number" && typeof r.cap === "number" ? { used: r.used, cap: r.cap } : null;
+}
+
+export async function createShare(service: string, body: { id: string; expires: number; downloads: boolean; password: boolean; size: number; team?: string }, account: Account | null, secret: string): Promise<{ token: string }> {
   const at = Date.now();
   const device = publicKey(secret);
   const sig = signText(`cerno-share:${body.id}:${body.expires}:${body.size}`, at, secret);
@@ -84,21 +111,36 @@ export async function createShare(service: string, body: { id: string; expires: 
 /** The service takes files in parts of up to 32 MB (service/core.ts PART_BYTES). */
 export const PART_BYTES = 32 * 1024 ** 2;
 
-export async function uploadFile(service: string, id: string, token: string, name: string, bytes: Uint8Array, onProgress?: (p: number) => void): Promise<void> {
-  const parts = Math.max(1, Math.ceil(bytes.length / PART_BYTES));
-  for (let part = 0; part < parts; part += 1) {
-    const body = bytes.subarray(part * PART_BYTES, Math.min(bytes.length, (part + 1) * PART_BYTES));
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        await call(service, `/api/shares/${id}/files/${encodeURIComponent(name)}?part=${part}`, { method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" }, body: body.slice() as BodyInit });
-        break;
-      } catch (e) {
-        if (attempt >= 2 || !(e instanceof Error) || !e.message.startsWith("Couldn't reach")) throw e;
-        await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
-      }
+/** A long upload rides out a few minutes offline before it gives up. */
+const TRIES = 9;
+
+async function putPart(service: string, id: string, token: string, name: string, part: number, body: Uint8Array, signal?: AbortSignal): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    signal?.throwIfAborted();
+    try {
+      await call(service, `/api/shares/${id}/files/${encodeURIComponent(name)}?part=${part}`, { method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" }, body: body.slice() as BodyInit, signal });
+      return;
+    } catch (e) {
+      if (attempt >= TRIES - 1 || !(e instanceof Hiccup)) throw e;
+      await new Promise((r) => setTimeout(r, Math.min(60_000, 1000 * 2 ** attempt)));
     }
-    onProgress?.((part + 1) / parts);
   }
+}
+
+/** Upload a file that arrives in pieces of PART_BYTES (the last may be shorter). */
+export async function uploadParts(service: string, id: string, token: string, name: string, pieces: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, onPart?: (bytes: number) => void, signal?: AbortSignal): Promise<void> {
+  let part = 0;
+  for await (const body of pieces) {
+    await putPart(service, id, token, name, part, body, signal);
+    part += 1;
+    onPart?.(body.length);
+  }
+}
+
+/** Upload a small sealed file held whole. */
+export async function uploadFile(service: string, id: string, token: string, name: string, bytes: Uint8Array, signal?: AbortSignal): Promise<void> {
+  const parts = Array.from({ length: Math.max(1, Math.ceil(bytes.length / PART_BYTES)) }, (_, i) => bytes.subarray(i * PART_BYTES, (i + 1) * PART_BYTES));
+  await uploadParts(service, id, token, name, parts, undefined, signal);
 }
 
 export async function markReady(service: string, id: string, token: string): Promise<void> {
@@ -113,66 +155,19 @@ export function shareInfo(service: string, id: string): Promise<ShareInfoPublic>
   return call(service, `/api/shares/${id}`);
 }
 
-/** Download a sealed file, reporting progress (0–1). */
-export async function fetchSealed(service: string, id: string, name: string, onProgress?: (p: number) => void): Promise<Uint8Array> {
-  const res = await fetch(`${service.replace(/\/$/, "")}/api/shares/${id}/files/${encodeURIComponent(name)}`);
+/** Download a sealed file as it is. */
+export async function fetchSealed(service: string, id: string, name: string): Promise<Uint8Array> {
+  const res = await fetch(fileUrl(service, id, name));
   if (!res.ok || !res.body) throw new Error(res.status === 410 ? "This link has expired." : "Couldn't download this version.");
-  const total = Number(res.headers.get("content-length") ?? 0);
-  const reader = res.body.getReader();
-  const parts: Uint8Array[] = [];
-  let got = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    parts.push(value);
-    got += value.length;
-    if (total) onProgress?.(got / total);
-  }
-  const out = new Uint8Array(got);
-  let at = 0;
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.length;
-  }
-  return out;
+  return new Uint8Array(await res.arrayBuffer());
 }
 
-/** Download and open a sealed file at once, so only the plain copy is held (review copies run to gigabytes). */
-export async function fetchOpen(service: string, id: string, key: Uint8Array, name: string, onProgress?: (p: number) => void): Promise<Uint8Array> {
-  const res = await fetch(`${service.replace(/\/$/, "")}/api/shares/${id}/files/${encodeURIComponent(name)}`);
+/** Download and open a sealed file at once, so only the plain copy is held. */
+export async function fetchOpen(service: string, id: string, key: Uint8Array, name: string): Promise<Uint8Array> {
+  const res = await fetch(fileUrl(service, id, name));
   if (!res.ok || !res.body) throw new Error(res.status === 410 ? "This link has expired." : "Couldn't download this version.");
-  const total = Number(res.headers.get("content-length") ?? 0);
   const reader = res.body.getReader();
-  let got = 0;
-  return openStream(
-    async () => {
-      const { done, value } = await reader.read();
-      if (done) return null;
-      got += value.length;
-      if (total) onProgress?.(got / total);
-      return value;
-    },
-    key,
-    name
-  );
-}
-
-/** Upload a file that arrives in pieces of PART_BYTES (the last may be shorter). */
-export async function uploadParts(service: string, id: string, token: string, name: string, pieces: AsyncIterable<Uint8Array>, onPart?: (bytes: number) => void): Promise<void> {
-  let part = 0;
-  for await (const body of pieces) {
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        await call(service, `/api/shares/${id}/files/${encodeURIComponent(name)}?part=${part}`, { method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" }, body: body.slice() as BodyInit });
-        break;
-      } catch (e) {
-        if (attempt >= 2 || !(e instanceof Error) || !e.message.startsWith("Couldn't reach")) throw e;
-        await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
-      }
-    }
-    part += 1;
-    onPart?.(body.length);
-  }
+  return openStream(async () => (await reader.read()).value ?? null, key, name);
 }
 
 export async function readManifest(service: string, id: string, linkKey: string, password = ""): Promise<ShareManifest> {

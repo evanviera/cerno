@@ -262,6 +262,11 @@ export function Viewer(props: Props) {
             {percent(zoom, rect.w, meta.width)} · Fit
           </button>
         )}
+        {state?.waiting && (
+          <div className="stage-waiting" data-testid="stage-waiting">
+            Loading more…
+          </div>
+        )}
         {props.jumping && meta.frames > 1 && <JumpBox meta={meta} frame={frame} onGo={(f) => props.onSeek(f, false)} onClose={() => props.onJumping(false)} />}
       </div>
       {meta.frames > 1 && (

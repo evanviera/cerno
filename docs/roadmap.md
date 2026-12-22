@@ -49,7 +49,7 @@ Tick items as they land. Design and reasons: `docs/plan.md`.
 - [x] Client notes pulled into `notes/client-<share>.jsonl`; team replies pushed back to the link
 - [x] Live sessions with a client
 - [x] Deploy the service (R2 bucket, `wrangler deploy` from the Studio, review.forme.md)
-- [ ] A per-team storage cap
+- [x] A per-team storage cap: 50 GB for a project's links together, and for one person's; the Share dialog shows what's used and what a new link needs
 
 ## 0.5 Suite links
 
@@ -72,7 +72,7 @@ What the first try on the Mac Studio found, with a folder of feature cuts on Goo
 - [x] Online only: teammates' notes and copies found, Download and prepare, Try again after a failure, wait for files that are still changing
 - [x] Client links seal and upload a part at a time and open as they download
 - [x] Player: a frame the decoder never hands back can't stall the queue; a new item shows as loading at once (keys never step the last one); end-to-end tests pass in WebKit and in Chromium on a Mac
-- [ ] Client links for feature-length cuts: the service serves a file by part (or byte range) and accepts audio.m4a, the viewer reads a GOP at a time and streams sound (then drop the 2 GB per-file cap)
+- [x] Client links for feature-length cuts: the service serves a file by byte range and accepts audio.m4a; the browser reads a few megabytes around the playhead and streams the sound (Media Source); links are made in the background, up to 20 GB each. On an 8 Mbit/s line a long cut shows its first frame in about 2 s
 
 ## 0.1.2 Smooth scrubbing
 

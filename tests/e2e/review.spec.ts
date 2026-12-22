@@ -153,7 +153,7 @@ test("a client reviews from a link, and answers come back", async ({ page, brows
   await client.goto(url);
   await client.getByTestId("client-name").fill("Dana");
   await client.getByTestId("client-name").press("Enter");
-  await expect(client.getByTestId("frame-canvas")).toBeVisible({ timeout: 30_000 });
+  await expect(client.getByTestId("frame-canvas")).toHaveAttribute("data-ready", "yes", { timeout: 30_000 });
   await client.keyboard.press("ArrowRight");
   await client.getByTestId("note-input").fill("Can the glow be warmer?");
   await client.getByTestId("note-input").press("Enter");

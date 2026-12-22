@@ -77,15 +77,17 @@ A wrong password gives the wrong content key, so the manifest won't open. The se
 
 AES-256-GCM in 1 MiB chunks: `"CRN1"`, an 8-byte random nonce base, a u32 chunk size, a u64 plain length, then each chunk's ciphertext with its 16-byte tag. A chunk's nonce is the base followed by its u32 index. Its additional data is `<name>:<index>:<1 if last else 0>`, so chunks can't be reordered, cut short or swapped between files.
 
+Chunk `i` starts at byte `24 + i × (1 MiB + 16)`, so any stretch of a file can be fetched and opened on its own. The client's browser reads long copies that way (`src/lib/sealedSource.ts`): the first chunk, then a few chunks at a time around the playhead. Sound over five minutes long plays from `audio.m4a` the same way (`src/player/segments.ts`).
+
 Files are named `manifest` and `<media id>.<file>` (for example `3f9c0a7e12b45d68.review.mp4`). The manifest is JSON:
 
 ```json
 { "format": 1, "title": "sh010, sh020", "from": "Evan", "createdAt": 1766200000000, "downloads": false,
-  "items": [{ "id": "<media id>", "shot": "sh010", "label": "v003", "name": "sh010_anim_v003.mov", "kind": "movie", "meta": { }, "files": ["review.mp4", "scrub.mp4", "poster.jpg", "strip.jpg"] }],
+  "items": [{ "id": "<media id>", "shot": "sh010", "label": "v003", "name": "sh010_anim_v003.mov", "kind": "movie", "meta": { }, "files": ["review.mp4", "audio.m4a", "scrub.mp4", "poster.jpg", "strip.jpg"] }],
   "notes": [] }
 ```
 
-`notes` holds the team's events on those versions if the sharer chose to include them.
+`notes` holds the team's events on those versions if the sharer chose to include them. `meta` is the version's meta.json with only the original's name and size under `source`: where it is on the team's drive stays with the team.
 
 ### Notes through a link
 
@@ -100,19 +102,24 @@ Base URL `https://review.forme.md` (`service/`). Everything is JSON except files
 
 | Request | Who | What |
 |---|---|---|
-| `GET /api/config` | anyone | `{ signIn }`: whether making links needs sign-in |
-| `POST /api/shares` | signed-in device | `{ id, expires, downloads, password, size, att, device, at, sig }` → `{ token }`. `sig` is the device's Ed25519 signature of sha256(`cerno-share:<id>:<expires>:<size>:<at>`). `att` is the Forme account attestation for the device. Up to 4 GB and 31 days. |
+| `GET /api/config` | anyone | `{ signIn, maxLink }`: whether making links needs sign-in, and the most one link may hold (bytes) |
+| `POST /api/shares` | signed-in device | `{ id, expires, downloads, password, size, team, att, device, at, sig }` → `{ token }`. `sig` is the device's Ed25519 signature of sha256(`cerno-share:<id>:<expires>:<size>:<at>`). `att` is the Forme account attestation for the device. `team` is the project (see Storage). Up to 20 GB and 31 days. 507 when the project's or the person's links are at their cap. |
+| `POST /api/usage` | signed-in device | `{ team, att, device, at, sig }` → `{ used, cap }`, in bytes. `sig` is over sha256(`cerno-usage:<team>:<at>`). |
 | `PUT /api/shares/<id>/files/<name>?part=<n>` | owner (Bearer token) | a 32 MiB part of a sealed file, in order (the last part may be sent again) |
 | `POST /api/shares/<id>/ready` | owner | finishes the upload; the link opens from now on |
 | `GET /api/shares/<id>` | anyone | `{ id, expires, password, downloads, ready, files: [{ name, size }] }` |
-| `GET /api/shares/<id>/files/<name>` | anyone | the sealed file |
+| `GET /api/shares/<id>/files/<name>` | anyone | the sealed file, or the part of it a `Range` header asks for (206, 416 past the end) |
 | `POST /api/shares/<id>/notes` | anyone | `{ box }`, one sealed event, up to 64 KB and 2000 per link. With the owner's token it's marked `team`. |
 | `GET /api/shares/<id>/notes?after=<seq>` | anyone | `{ notes: [{ seq, box, team? }] }` |
 | `DELETE /api/shares/<id>` | owner | deletes the link, its files and notes now |
 | `GET /live/<room>` | anyone | WebSocket: every sealed message is forwarded to the room's other sockets; nothing is kept; up to 64 people |
 | `GET /s/<id>` | anyone | the client viewer page |
 
-An expired link answers 410 and its Durable Object deletes the record, notes and R2 files with an alarm.
+An expired link answers 410 and its Durable Object deletes the record, notes and R2 files with an alarm. So does a link whose upload stopped halfway, a day after its last part.
+
+### Storage
+
+A project's links may hold 50 GB together, and so may one person's across projects. A link's size is set aside when it's made and given back when it's taken down or expires. `team` is the first 32 hex of sha256("cerno-team:" + the project's `live` key): the service can tell that two links are from one project, not which project it is. One `Ledger` Durable Object per project and per person keeps `{ link: [bytes, until] }`; a link that's a day past its end no longer counts even if nobody said it's gone.
 
 ## Live messages
 

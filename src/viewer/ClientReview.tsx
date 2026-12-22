@@ -6,7 +6,6 @@ import type { Status } from "../lib/events";
 import type { PlayerState } from "../player/player";
 import type { ShareLink } from "./useShareLink";
 import { noteBeside, reduce, statusOf } from "../lib/state.js";
-import { fileName } from "../lib/share.js";
 import { publicKey } from "../lib/events.js";
 import { useMedia, type MediaLoader } from "../player/useMedia.js";
 import { TopBar } from "../components/TopBar.js";
@@ -23,6 +22,7 @@ import { useLive } from "../components/useLive.js";
 import { useView } from "../components/useView.js";
 import { PEN_COLORS, PEN_WIDTHS } from "../lib/prefs.js";
 import { browserSecret } from "./useShareLink.js";
+import { saveCopy } from "./download.js";
 
 /** Commands the client viewer has no use for. */
 const APP_ONLY: Command[] = ["playAll", "guides", "fullScreen", "toggleList", "toggleNotes"];
@@ -45,24 +45,28 @@ export function shotsFrom(link: ShareLink): Shot[] {
 
 const toBuffer = (u: Uint8Array) => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
 
-function usePoster(link: ShareLink, item: MediaItem): string | null {
+function usePoster(link: Pick<ShareLink, "file">, media: string | null): string | null {
   const [url, setUrl] = useState<string | null>(null);
+  const { file } = link;
   useEffect(() => {
     let u: string | null = null;
-    link
-      .file(item.id, "poster.jpg")
-      .then((b) => setUrl((u = URL.createObjectURL(new Blob([toBuffer(b)], { type: "image/jpeg" })))))
+    let dead = false;
+    setUrl(null);
+    if (!media) return;
+    file(media, "poster.jpg")
+      .then((b) => !dead && setUrl((u = URL.createObjectURL(new Blob([toBuffer(b)], { type: "image/jpeg" })))))
       .catch(() => {});
     return () => {
+      dead = true;
       if (u) URL.revokeObjectURL(u);
     };
-  }, [link, item.id]);
+  }, [file, media]);
   return url;
 }
 
 function ClientShot({ link, shot, on, status, onPick }: { link: ShareLink; shot: Shot; on: boolean; status: Status; onPick: () => void }) {
   const top = shot.versions[shot.versions.length - 1];
-  const img = usePoster(link, top);
+  const img = usePoster(link, top.id);
   return (
     <button className={`shot ${on ? "is-on" : ""}`} onClick={onPick} data-testid="shot" data-shot={shot.name}>
       <span className="shot-thumb">{img ? <img src={img} alt="" draggable={false} /> : <span className="shot-thumb-empty" />}</span>
@@ -113,13 +117,16 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
       key: cmp ? `cmp:${id}` : id,
       meta: it.meta,
       maxFrames: cmp ? 36 : undefined,
+      lean: cmp,
       bytes: async (f) => (it.files.includes(f) ? toBuffer(await link.file(id, f)) : null),
+      source: async (f) => (!it.files.includes(f) ? null : f === "review.mp4" || f === "scrub.mp4" ? link.copy(id, f) : link.source(id, f)),
       imageUrl: async (f) => (it.files.includes(f) ? URL.createObjectURL(new Blob([toBuffer(await link.file(id, f))], { type: "image/jpeg" })) : null)
     };
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const loader = useMemo(() => (item ? loaderFor(item.id) : null), [item?.id]);
   const media = useMedia(loader);
+  const poster = usePoster(link, item?.id ?? null);
   const otherItem = compare ? shot?.versions.find((v) => v.id === compare.other) ?? null : null;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const otherLoader = useMemo(() => (otherItem ? loaderFor(otherItem.id, true) : null), [otherItem?.id]);
@@ -161,9 +168,8 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
   // In a session: this browser is ready once the version on screen is open.
   const inSession = !!live.session;
   const loaded = !media.loading && !media.error && !!(media.player || media.still);
-  const got = item ? link.progress[fileName(item.id, meta?.kind === "image" ? "still.jpg" : "review.mp4")] : undefined;
   const { report } = live;
-  useEffect(() => report(inSession ? { have: loaded ? 1 : 0, of: 1, pct: loaded ? 1 : Math.round((got ?? 0) * 100) / 100 } : null), [report, inSession, loaded, got]);
+  useEffect(() => report(inSession ? { have: loaded ? 1 : 0, of: 1, pct: loaded ? 1 : 0 } : null), [report, inSession, loaded]);
 
   const frame = pstate?.frame ?? 0;
   const notes = useMemo(() => (item ? state.notes.get(item.id) ?? [] : []), [state, item]);
@@ -216,15 +222,19 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
     setCompare(null);
   };
 
+  const [saving, setSaving] = useState<number | null>(null);
   const download = async () => {
-    if (!item || !shared) return;
-    const f = shared.kind === "image" ? "still.jpg" : "review.mp4";
-    const bytes = await link.file(item.id, f);
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([toBuffer(bytes)], { type: shared.kind === "image" ? "image/jpeg" : "video/mp4" }));
-    a.download = `${shared.shot}_${shared.label}${f === "still.jpg" ? ".jpg" : ".mp4"}`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    if (!item || !shared || saving !== null) return;
+    const still = shared.kind === "image";
+    setSaving(0);
+    try {
+      const src = await link.source(item.id, still ? "still.jpg" : "review.mp4");
+      await saveCopy(src, `${shared.shot}_${shared.label}${still ? ".jpg" : ".mp4"}`, still ? "image/jpeg" : "video/mp4", setSaving);
+    } catch (e) {
+      flash(e instanceof Error ? e.message : "The download stopped. Try again.");
+    } finally {
+      setSaving(null);
+    }
   };
 
   const versions = shot?.versions ?? [];
@@ -317,8 +327,8 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
               <>
                 <SessionControls live={live} place="link" />
                 {manifest.downloads && (
-                  <button className="btn" onClick={() => void download()}>
-                    Download
+                  <button className="btn" data-testid="download" disabled={saving !== null} onClick={() => void download()}>
+                    {saving === null ? "Download" : `Downloading ${Math.round(saving * 100)}%`}
                   </button>
                 )}
                 {status !== "changes" && (
@@ -340,14 +350,11 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
           <div className="stage-empty">Nothing to review in this link.</div>
         ) : media.error ? (
           <div className="stage-empty">{media.error}</div>
-        ) : !media.key || media.loading ? (
-          <div className="stage-empty" data-testid="stage-wait">
-            {got !== undefined && got < 1 ? `Downloading ${item.label}… ${Math.round(got * 100)}%` : "Opening…"}
-          </div>
         ) : (
           <Viewer
             media={media}
             meta={meta}
+            poster={poster}
             state={pstate}
             notes={notes}
             activeNote={activeNote}

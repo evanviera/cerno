@@ -1,5 +1,5 @@
 import { makeAudio, type AudioInput, type AudioOut } from "./audio.js";
-import { buffered, type Buffered, type ByteSource } from "./bytes.js";
+import { buffered, isBuffered, type Buffered, type ByteSource } from "./bytes.js";
 import { demux } from "./demux.js";
 import { FrameSource } from "./frames.js";
 
@@ -33,6 +33,8 @@ export interface PlayerState {
   muted: boolean;
   /** True while the shown frame is the small scrub frame. */
   scrubbing: boolean;
+  /** Playing, but held until more of the copy has come over the network. */
+  waiting: boolean;
 }
 
 type Listener = (s: PlayerState) => void;
@@ -51,6 +53,24 @@ const SCRUB_BUFFER = 1024 << 20;
  * gigabytes from a cloud drive for frames nobody looks at.
  */
 const REVIEW_REACH = 128 << 20;
+/**
+ * In a client's browser every byte is a download, so it reads less ahead: about
+ * 40 s of the review copy (some 10 Mbit/s), and the scrub copy (2 Mbit/s) for a
+ * few minutes around, once the review copy has 10 s.
+ */
+const REMOTE = {
+  review: { buffer: 192 << 20, reach: 48 << 20, pace: { seconds: 0.8, after: 0 } },
+  scrub: { buffer: 192 << 20, reach: 64 << 20, pace: { seconds: 4, after: 10 } }
+};
+export function remoteBuffer(src: ByteSource, kind: "review" | "scrub", share = 1): Buffered {
+  const { buffer, reach, pace } = REMOTE[kind];
+  return buffered(src, buffer / share, reach / share, pace);
+}
+/** Played over the network: how much must be here before it goes on after running dry, and how long the picture waits for its sound. */
+const RESUME_SECONDS = 1.5;
+const SOUND_WAIT_MS = 1500;
+/** Sound that starts this far behind the picture catches up to it. */
+const LATE_SECONDS = 0.25;
 /** While dragging, the frame number reaches the screen at most this often (the picture itself paints at once). */
 const DRAG_STATE_MS = 33;
 /** How long the pointer rests on a frame, mid-drag, before the full frame is decoded. */
@@ -84,7 +104,7 @@ export class Player {
   private notifiedAt = 0;
   /** The frame asked for last (state.frame is the one on screen). */
   private target = 0;
-  state: PlayerState = { frame: 0, playing: false, rate: 1, loop: null, looping: true, muted: false, scrubbing: false };
+  state: PlayerState = { frame: 0, playing: false, rate: 1, loop: null, looping: true, muted: false, scrubbing: false, waiting: false };
   /** Called with the bitmap to draw, and its frame, whenever the picture changes. */
   onPicture: ((bmp: ImageBitmap, frame: number) => void) | null = null;
 
@@ -106,20 +126,22 @@ export class Player {
   /** `lean`: a second copy on screen (compare), with smaller buffers. */
   static async load(src: PlayerSources, opts: { maxFrames?: number; lean?: boolean } = {}): Promise<Player> {
     const share = opts.lean ? 4 : 1;
-    const review = buffered(src.review, REVIEW_BUFFER / share);
+    const remote = !!src.review.remote;
+    const review = isBuffered(src.review) ? src.review : remote ? remoteBuffer(src.review, "review", share) : buffered(src.review, REVIEW_BUFFER / share);
     const buffers = [review];
     try {
       const track = await demux(review);
       if (!(await FrameSource.supported(track))) throw new Error(`This computer can't decode ${track.codec}`);
       const full = new FrameSource(track, { maxFrames: opts.maxFrames });
-      const small = src.scrub ? await openScrub(src.scrub, track.count, SCRUB_BUFFER / share) : null;
+      const small = src.scrub ? await openScrub(src.scrub, track.count, share) : null;
       if (small) {
         buffers.push(small.bytes);
-        review.setReach(REVIEW_REACH / share);
+        if (!remote) review.setReach(REVIEW_REACH / share);
       }
       const fps = src.fps[1] ? src.fps[0] / src.fps[1] : track.fps;
       const player = new Player(full, small?.frames ?? null, fps, buffers);
       player.lean = share;
+      player.remote = remote;
       return await Player.start(player, src);
     } catch (e) {
       buffers.forEach((b) => b.close());
@@ -128,6 +150,13 @@ export class Player {
   }
 
   private lean = 1;
+  /** The copies come over the network as they play (a client link). */
+  private remote = false;
+  /** Until then, the picture waits for its sound to start. */
+  private soundBy = 0;
+  /** The sound missed that, so it joins where the picture is now rather than pulling it back (a few tries at most). */
+  private soundLate = false;
+  private soundJoins = 0;
 
   /** True once the small all-intra copy is in use for dragging. */
   get hasScrub(): boolean {
@@ -137,7 +166,7 @@ export class Player {
   /** A scrub copy that arrived after loading (made for an older item while it was open). */
   async attachScrub(src: ByteSource): Promise<boolean> {
     if (this.scrub || this.dead) return false;
-    const small = await openScrub(src, this.count, SCRUB_BUFFER / this.lean);
+    const small = await openScrub(src, this.count, this.lean);
     if (!small) return false;
     if (this.scrub || this.dead) {
       small.frames.close();
@@ -258,13 +287,24 @@ export class Player {
     const ready = this.full.peek(f);
     if (ready) {
       this.showAsked(asked, ready, f, false);
+      this.landed(f);
       return;
     }
     const small = this.scrub?.peek(f);
     if (small) this.showAsked(asked, small, f, true);
+    // From a link this can take a moment: say so, since the last picture is still up.
+    else if (this.remote && !this.state.playing) this.emit({ waiting: true });
     const bmp = await this.full.frame(f).catch(() => null);
     if (token !== this.seekToken) return;
     this.showAsked(asked, bmp, f, false);
+    this.landed(f);
+  }
+
+  /** The exact frame is up. Paused over the network, have the sound for here on its way before they press play. */
+  private landed(f: number) {
+    if (!this.remote || this.state.playing) return;
+    if (this.state.waiting) this.emit({ waiting: false });
+    this.audio?.cue(f / this.fps);
   }
 
   /**
@@ -323,6 +363,7 @@ export class Player {
     const f = this.clamp(frame);
     this.target = f;
     this.full.focus = f;
+    this.buffers[0]?.focusAt(this.full.byteAt(f));
     this.full.prefetch(f, 1, 2);
     const ready = this.full.peek(f);
     if (ready) {
@@ -364,7 +405,7 @@ export class Player {
     cancelAnimationFrame(this.raf);
     this.stopAudio();
     const f = this.clamp(this.clockFrame());
-    this.emit({ playing: false });
+    this.emit({ playing: false, waiting: false });
     void this.seek(f);
   }
 
@@ -405,8 +446,19 @@ export class Player {
   private tick = () => {
     if (!this.state.playing) return;
     const rate = this.state.rate;
+    // Over the network: while it waits for the picture or the sound, the clock stands still.
+    const starting = rate > 0 && !!this.audio?.starting();
+    if (this.state.waiting || (this.remote && !this.state.muted && starting && performance.now() < this.soundBy)) this.t0 = performance.now();
+    else if (starting) this.soundLate = true;
     // Streamed sound can start late or drift: the picture follows it.
-    const heard = rate > 0 ? this.audio?.position() : null;
+    let heard = rate > 0 ? this.audio?.position() : null;
+    if (heard != null && this.soundLate) {
+      this.soundLate = false;
+      if (this.clockFrame() - heard * this.fps > this.fps * LATE_SECONDS && this.soundJoins++ < 3) {
+        this.audio!.start(this.clockFrame() / this.fps, rate);
+        heard = null;
+      }
+    }
     if (heard != null) {
       const now = performance.now();
       if (Math.abs(heard * this.fps - this.clockFrame(now)) > this.fps * 0.03) {
@@ -442,6 +494,10 @@ export class Player {
       }
     }
     target = this.clamp(target);
+    if (this.state.waiting && this.enough(target)) {
+      this.emit({ waiting: false });
+      this.restartAudio();
+    }
     this.focusAt(target);
     this.full.prefetch(target, rate > 0 ? 1 : -1, Math.abs(rate) > 1.5 ? 4 : 2);
     // The newest ready frame at or before the target (or after, in reverse).
@@ -458,13 +514,34 @@ export class Player {
       }
     }
     if (shown) this.show(shown, at, false);
-    else if (this.state.frame !== target) this.emit({ frame: target });
+    else if (this.remote) {
+      // Run dry: hold on the last picture instead of letting the clock run off without it.
+      if (!this.state.waiting) {
+        const f = Math.abs(target - this.state.frame) <= 24 ? this.state.frame : target;
+        this.f0 = f;
+        this.t0 = performance.now();
+        this.stopAudio();
+        this.emit({ frame: f, waiting: true });
+      }
+    } else if (this.state.frame !== target) this.emit({ frame: target });
     this.raf = requestAnimationFrame(this.tick);
   };
 
+  /** Over the network: the frame is decoded, and the next moments of the copy are here too. */
+  private enough(f: number): boolean {
+    if (!this.full.peek(f)) return false;
+    if (this.state.rate < 0) return true;
+    const a = this.full.byteAt(f);
+    const b = this.full.byteAt(Math.min(this.count - 1, f + Math.ceil(this.fps * this.state.rate * RESUME_SECONDS)));
+    return !!this.buffers[0]?.held().some(([x, y]) => x <= a && y >= b);
+  }
+
   private restartAudio() {
+    this.soundBy = performance.now() + SOUND_WAIT_MS;
+    this.soundLate = false;
+    this.soundJoins = 0;
     if (!this.audio) return;
-    if (!this.state.playing || this.state.rate <= 0) this.audio.stop();
+    if (!this.state.playing || this.state.rate <= 0 || this.state.waiting) this.audio.stop();
     else this.audio.start(this.clockFrame() / this.fps, this.state.rate);
   }
 
@@ -494,8 +571,8 @@ export class Player {
 }
 
 /** The scrub copy, if it matches the review copy frame for frame and this computer can decode it. */
-async function openScrub(src: ByteSource, count: number, budget: number): Promise<{ frames: FrameSource; bytes: Buffered } | null> {
-  const bytes = buffered(src, budget);
+async function openScrub(src: ByteSource, count: number, share: number): Promise<{ frames: FrameSource; bytes: Buffered } | null> {
+  const bytes = isBuffered(src) ? src : src.remote ? remoteBuffer(src, "scrub", share) : buffered(src, SCRUB_BUFFER / share);
   try {
     const track = await demux(bytes);
     if (track.count === count && (await FrameSource.supported(track))) return { frames: new FrameSource(track, { maxFrames: 240 }), bytes };
