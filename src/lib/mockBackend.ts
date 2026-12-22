@@ -1,13 +1,13 @@
 import { rangeSource } from "../player/bytes.js";
 import type { Backend } from "../ipc";
 import type { AppConfig, FileEntry } from "../types";
-import { extraFiles, extraIds, mockChecks, mockMaker } from "./mockScenario.js";
+import { extraFiles, extraIds, mockChecks, mockCloud, mockMaker, tellApart } from "./mockScenario.js";
 
 // The browser build's stand-in for the native side: the demo project in
 // public/demo/ (made by scripts/make-demo-media.mjs) is the review folder,
 // and everything the app writes goes to localStorage.
 
-export const DEMO_ROOT = "/demo/Two Embers shots";
+export const DEMO_ROOT = "/demo/Lamplight shots";
 const KEY = "cerno:mock:";
 
 interface Manifest {
@@ -34,6 +34,7 @@ export function mockBackend(): Backend {
   const listeners = new Map<string, Set<(p: unknown) => void>>();
   const emit = (event: string, payload: unknown) => listeners.get(event)?.forEach((h) => h(payload));
   const maker = mockMaker(emit);
+  const cloud = mockCloud(emit);
   window.addEventListener("storage", (e) => {
     if (e.key?.startsWith(`${KEY}file:`)) emit("folder-changed", e.key.slice(KEY.length + 5));
   });
@@ -62,11 +63,23 @@ export function mockBackend(): Backend {
     },
     async mediaIds(_root, items) {
       const m = await demo();
-      const extra = extraIds();
+      const extra = extraIds(m.ids);
       return items.map((i) => m.ids[i.paths[0]] ?? extra[i.paths[0]] ?? "");
+    },
+    async confirmIds(_root, items) {
+      if (tellApart(items.map((i) => i.paths[0]))) window.setTimeout(() => emit("ids", null), 1200);
     },
     async downloadFiles(_root, paths) {
       for (const pct of [0, 1]) for (const h of listeners.get("download") ?? []) h({ path: paths[0], pct });
+    },
+    async copiesHere(_root, ids) {
+      return cloud.where(ids);
+    },
+    async fetchCopies(_root, id) {
+      return cloud.fetch(id);
+    },
+    async stopFetching() {
+      cloud.stop();
     },
     async readText(root, rel) {
       const saved = get(`file:${root}:${rel}`);
@@ -94,7 +107,7 @@ export function mockBackend(): Backend {
     },
     async makeProxies(_root, jobs) {
       // The demo's proxies are already made; the "pending" scenario's go through a pretend maker.
-      maker.add(jobs.filter((j) => j.kind !== "scrub"));
+      maker.add(jobs.filter((j) => j.kind !== "scrub" && j.kind !== "color"));
     },
     async prioritize(_root, id) {
       return maker.prioritize(id);
@@ -152,7 +165,8 @@ export function mockBackend(): Backend {
       window.open(url, "_blank");
     },
     async takeLink() {
-      return null;
+      // `?link=cerno://open/…` stands in for the system handing the app a link.
+      return new URLSearchParams(location.search).get("link");
     },
     async notify(title, body) {
       // Tests read these; the browser build shows nothing.

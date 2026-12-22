@@ -1,12 +1,32 @@
 import { describe, expect, it } from "vitest";
 import type { MediaItem, MediaMeta, Shot } from "../../src/types";
-import { Eta, etaLabel, needsCheck, splitReviewable } from "../../src/lib/reviewable.js";
+import { Eta, etaLabel, isSource, needsCheck, newCopies, splitReviewable } from "../../src/lib/reviewable.js";
 import { parseJump } from "../../src/lib/jump.js";
 import { clampPan, FIT, step, zoomAt } from "../../src/lib/zoom.js";
 
 const item = (id: string, kind: MediaItem["kind"] = "video", local = true): MediaItem => ({ id, kind, paths: [`${id}.mov`], name: `${id}.mov`, shot: id, version: 1, label: "v1", size: 1, mtime: 0, local });
 const shot = (...versions: MediaItem[]): Shot => ({ key: versions[0].id, name: versions[0].id, dir: "", versions });
 const meta = { frames: 10 } as MediaMeta;
+
+describe("the file review copies were made from", () => {
+  const d = { paths: ["a.mov"], size: 5, mtime: 1000 };
+  const from = (source: Partial<MediaMeta["source"]>, madeAt = 5000) => ({ source: { name: "a.mov", path: "a.mov", size: 5, ...source }, madeAt }) as MediaMeta;
+  it("is the same path, size and date (sync apps round dates)", () => {
+    expect(isSource(d, from({ mtime: 1900 }))).toBe(true);
+    expect(isSource(d, from({ mtime: 9000 }))).toBe(false);
+    expect(isSource(d, from({ mtime: 1000, path: "b.mov" }))).toBe(false);
+    expect(isSource(d, from({ mtime: 1000, size: 6 }))).toBe(false);
+  });
+  it("for older copies, is a file no newer than they are", () => {
+    expect(isSource(d, from({}))).toBe(true);
+    expect(isSource(d, from({}, 500))).toBe(false);
+  });
+});
+
+it("counts only new copies as waiting, not work on ones that already play", () => {
+  const queue = ["video", "scrub", "wave", "color", "sequence"].map((kind, i) => ({ id: String(i), kind }));
+  expect(newCopies(queue).map((j) => j.id)).toEqual(["0", "4"]);
+});
 
 describe("only reviewable files are listed", () => {
   const shots = [shot(item("a")), shot(item("b")), shot(item("c")), shot(item("d", "image")), shot(item("e", "video", false)), shot(item("f")), shot(item("g"))];

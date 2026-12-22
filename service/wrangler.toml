@@ -22,6 +22,10 @@ class_name = "LiveRoom"
 name = "SHARES"
 class_name = "ShareBox"
 
+[[durable_objects.bindings]]
+name = "LEDGER"
+class_name = "Ledger"
+
 [[r2_buckets]]
 binding = "FILES"
 bucket_name = "cerno-review"
@@ -29,7 +33,13 @@ bucket_name = "cerno-review"
 [vars]
 # The Forme account service (Atrium's email-code sign-in). Its public key checks who made a link.
 ACCOUNTS_URL = "https://atrium-relay.forme.md"
+# What one project's links may hold together, and one person's across projects. R2 costs about $0.015 a GB each month.
+TEAM_CAP_GB = "50"
 
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["LiveRoom", "ShareBox"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Ledger"]

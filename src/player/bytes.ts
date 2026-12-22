@@ -1,3 +1,5 @@
+import { Downloads, type Pace } from "./downloads.js";
+
 // Where a proxy's bytes come from: the whole file in memory (short items, the
 // client viewer), or pieces read on demand. A feature-length review copy is
 // gigabytes, and the player only ever needs its index and one GOP at a time.
@@ -5,9 +7,11 @@
 export interface ByteSource {
   readonly size: number;
   /** Up to `length` bytes from `offset` (fewer only at the end of the file). */
-  read(offset: number, length: number): Promise<Uint8Array>;
+  read(offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array>;
   /** True when every byte is already in memory. */
   readonly inMemory?: boolean;
+  /** True when every read crosses the network (a client link). */
+  readonly remote?: boolean;
 }
 
 export function memorySource(buffer: ArrayBuffer): ByteSource {
@@ -72,6 +76,8 @@ export interface Buffered extends ByteSource {
   focusAt(offset: number): void;
   /** How far around the focus to read ahead of time (bytes); what was read stays held up to the budget. */
   setReach(bytes: number): void;
+  /** Stop reading ahead (nobody's watching), or go on. What's held stays. */
+  rest(on: boolean): void;
   /** Called, at most a few times a second, when more is held. */
   onChange: (() => void) | null;
   close(): void;
@@ -80,10 +86,25 @@ export interface Buffered extends ByteSource {
 const CHUNK = 1 << 20;
 /** Reads the buffer keeps going at once: a cloud drive answers each one slowly, so one at a time leaves it idle. */
 const READERS = 2;
+/** Chunks asked for at once over the network, where each request costs a round trip. */
+const REMOTE_RUN = 3;
+/** Every file on the page shares the connection. */
+const downloads = new Downloads(READERS);
 
-export function buffered(src: ByteSource, budget: number, reach = budget): Buffered {
+/** One request on its way, for one or more chunks in a row. */
+interface Run {
+  first: number;
+  count: number;
+  stop: AbortController;
+  /** Someone is waiting for it (not just reading ahead). */
+  asked: boolean;
+}
+
+export const isBuffered = (src: ByteSource): src is Buffered => "held" in src;
+
+export function buffered(src: ByteSource, budget: number, reach = budget, pace: Pace = { seconds: 1, after: 0 }): Buffered {
   if (src.inMemory) {
-    return { size: src.size, inMemory: true, read: (o, l) => src.read(o, l), held: () => [[0, src.size]], focusAt() {}, setReach() {}, onChange: null, close() {} };
+    return { size: src.size, inMemory: true, read: (o, l) => src.read(o, l), held: () => [[0, src.size]], focusAt() {}, setReach() {}, rest() {}, onChange: null, close() {} };
   }
   const size = src.size;
   const count = Math.ceil(size / CHUNK);
@@ -91,7 +112,9 @@ export function buffered(src: ByteSource, budget: number, reach = budget): Buffe
   const chunksFor = (bytes: number) => Math.max(4, Math.min(limit, Math.floor(bytes / CHUNK)));
   let reachChunks = chunksFor(reach);
   const chunks = new Map<number, Uint8Array>();
-  const loading = new Map<number, Promise<Uint8Array>>();
+  const loading = new Map<number, { bytes: Promise<Uint8Array>; run: Run }>();
+  const mostAtOnce = src.remote ? REMOTE_RUN : 1;
+  let resting = false;
   let focus = 0;
   let closed = false;
   let sleepers: (() => void)[] = [];
@@ -124,24 +147,60 @@ export function buffered(src: ByteSource, budget: number, reach = budget): Buffe
     for (const i of order.slice(0, chunks.size - limit)) chunks.delete(i);
   };
 
-  const load = (i: number): Promise<Uint8Array> => {
-    const have = chunks.get(i);
-    if (have) return Promise.resolve(have);
-    const running = loading.get(i);
-    if (running) return running;
-    const p = src
-      .read(i * CHUNK, Math.min(CHUNK, size - i * CHUNK))
-      .then((bytes) => {
-        if (!closed) {
-          chunks.set(i, bytes);
-          evict();
-          notify();
-        }
-        return bytes;
-      })
-      .finally(() => loading.delete(i));
-    loading.set(i, p);
-    return p;
+  /** Read `count` chunks from `first` in one request. */
+  const start = (first: number, count: number): Run => {
+    const run: Run = { first, count, stop: new AbortController(), asked: false };
+    const whole = src.read(first * CHUNK, Math.min(count * CHUNK, size - first * CHUNK), run.stop.signal);
+    for (let i = first; i < first + count; i += 1) {
+      const at = (i - first) * CHUNK;
+      const mine = {
+        run,
+        bytes: whole
+          .then((all) => {
+            const bytes = count === 1 ? all : all.slice(at, at + CHUNK);
+            if (!closed) {
+              chunks.set(i, bytes);
+              evict();
+              notify();
+            }
+            return bytes;
+          })
+          .finally(() => {
+            if (loading.get(i) === mine) loading.delete(i);
+            if (src.remote) wake();
+          })
+      };
+      mine.bytes.catch(() => {}); // whoever asked hears about it; reading ahead tries again
+      loading.set(i, mine);
+    }
+    return run;
+  };
+
+  /** Chunks [first, last], reading what isn't here or on its way. */
+  const load = (first: number, last: number): Promise<Uint8Array>[] => {
+    for (let i = first; i <= last; i += 1) {
+      const on = loading.get(i);
+      if (on) on.run.asked = true;
+      if (on || chunks.has(i)) continue;
+      let n = 1;
+      while (n < mostAtOnce && i + n <= last && !chunks.has(i + n) && !loading.has(i + n)) n += 1;
+      start(i, n).asked = true;
+      if (src.remote) downloads.first(loading.get(i)!.bytes);
+    }
+    return Array.from({ length: last - first + 1 }, (_, k) => {
+      const have = chunks.get(first + k);
+      return have ? Promise.resolve(have) : loading.get(first + k)!.bytes;
+    });
+  };
+
+  /** Over the network, a request for somewhere the viewer has left would hold up the ones they wait for. */
+  const dropStale = () => {
+    if (!src.remote || !loading.size) return;
+    const want = new Set(resting ? [] : wanted(reachChunks));
+    for (const run of new Set([...loading.values()].map((l) => l.run))) {
+      const useful = run.asked || Array.from({ length: run.count }, (_, k) => run.first + k).some((i) => want.has(i));
+      if (!useful) run.stop.abort();
+    }
   };
 
   // The chunks to hold for the current focus (`n` of them), nearest first: twice as many ahead as behind.
@@ -154,24 +213,51 @@ export function buffered(src: ByteSource, budget: number, reach = budget): Buffe
     }
   };
 
+  /** Over the network, what the viewer waits for comes alone; reading ahead goes on once it's here. */
+  const makeWay = () => !!src.remote && loading.size > 0 && !chunks.has(focus);
+
+  /** How many chunks to ask for from `i`: one after a jump, more as the run grows, so the first is here soonest. */
+  const runFrom = (i: number) => {
+    let n = 1;
+    while (n < mostAtOnce && chunks.has(i - n)) n += 1;
+    return n;
+  };
+
+  /** The next chunk to read ahead, or -1. */
+  const nextWanted = () => {
+    if (resting || makeWay()) return -1;
+    for (const i of wanted(reachChunks)) if (!chunks.has(i) && !loading.has(i)) return i;
+    return -1;
+  };
+  const rank = () => pace.after + Math.abs(Math.max(focus, nextWanted()) - focus) * pace.seconds;
+
   const fill = async () => {
     while (!closed) {
-      let next = -1;
-      for (const i of wanted(reachChunks)) {
-        if (!chunks.has(i) && !loading.has(i)) {
-          next = i;
-          break;
-        }
-      }
-      if (next < 0) {
+      if (nextWanted() < 0) {
         await new Promise<void>((r) => sleepers.push(r));
         continue;
       }
+      const over = src.remote ? await downloads.turn(rank) : null;
+      // Waiting for the turn, the viewer may have moved.
+      const next = closed ? -1 : nextWanted();
+      if (next < 0) {
+        over?.();
+        continue;
+      }
+      let n = 1;
+      const most = runFrom(next);
+      if (most > 1) {
+        const near = new Set(wanted(reachChunks));
+        while (n < most && near.has(next + n) && !chunks.has(next + n) && !loading.has(next + n)) n += 1;
+      }
+      const run = start(next, n);
       try {
-        await load(next);
+        await loading.get(next)!.bytes;
       } catch {
         // A read that fails here is tried again when something asks for it.
-        await new Promise((r) => setTimeout(r, 1000));
+        if (!run.stop.signal.aborted) await new Promise((r) => setTimeout(r, 1000));
+      } finally {
+        over?.();
       }
       // Leave room for the viewer's own reads.
       await new Promise((r) => setTimeout(r, 0));
@@ -180,12 +266,13 @@ export function buffered(src: ByteSource, budget: number, reach = budget): Buffe
 
   const out: Buffered = {
     size,
+    remote: src.remote,
     async read(offset, length) {
       const end = Math.min(size, offset + length);
       if (end <= offset) return new Uint8Array(0);
       const first = Math.floor(offset / CHUNK);
       const last = Math.floor((end - 1) / CHUNK);
-      const parts = await Promise.all(Array.from({ length: last - first + 1 }, (_, k) => load(first + k)));
+      const parts = await Promise.all(load(first, last));
       if (parts.length === 1) return parts[0].subarray(offset - first * CHUNK, end - first * CHUNK);
       const bytes = new Uint8Array(end - offset);
       parts.forEach((part, k) => {
@@ -211,6 +298,7 @@ export function buffered(src: ByteSource, budget: number, reach = budget): Buffe
       const i = Math.max(0, Math.min(count - 1, Math.floor(offset / CHUNK)));
       if (i === focus) return;
       focus = i;
+      dropStale();
       wake();
     },
     setReach(bytes) {
@@ -219,9 +307,15 @@ export function buffered(src: ByteSource, budget: number, reach = budget): Buffe
       reachChunks = n;
       wake();
     },
+    rest(on) {
+      resting = on;
+      dropStale();
+      if (!on) wake();
+    },
     onChange: null,
     close() {
       closed = true;
+      for (const l of loading.values()) l.run.stop.abort();
       chunks.clear();
       if (notifyTimer) clearTimeout(notifyTimer);
       wake();

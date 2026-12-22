@@ -19,8 +19,9 @@ The AGENTS.md that Cerno writes into every `cerno-data/` folder is the reference
 
 - `meta.json` is written last, so a folder with `meta.json` has a complete set of review copies.
 - `review.mp4` is H.264 up to 1920 px wide at about 0.2 bits per pixel per frame (about 10 Mbit/s for 1080p at 24 fps), GOP 12, no B-frames, with AAC sound. `scrub.mp4` is 640 px wide, all keyframes, about 2 Mbit/s, the same frames as the review copy; items longer than 20 minutes get a 384 px one at about 0.6 Mbit/s (about 430 MB for a 97-minute cut). Copies made by 0.1.1 have none past 20 minutes (`"scrub": false` in meta.json); a computer that has the review copy on disk makes one from it later, under a claim, and then drops the field from meta.json (format 3). `audio.m4a` is the sound on its own (`"audio": "audio.m4a"`), so a long item streams its sound instead of decoding it all into memory. Copies made by 0.1.0 have neither field.
+- Color: every movie copy is Rec. 709, limited range, and tagged so; every JPEG is Rec. 601, full range, as JPEG is. A source that doesn't say what it holds is taken as Rec. 709 when it's HD and Rec. 601 when it's SD. `"color": "bt709"` in meta.json (since 0.4) says a copy follows this. Copies made before could be off (image sequences, and movies that aren't tagged Rec. 709 in every frame), so a computer with the original on disk checks each one, under a claim, and makes it again if needed, with the same frames.
 - `wave.bin` is the sound's waveform for the timeline (`"wave": true` in meta.json, format 4): one byte per bucket, the square root of the bucket's peak level scaled to 0–255, buckets spread evenly over the item at 50 a second (at least 512, at most 8192). It's read from 4 kHz mono, so it's small (8 KB at most). Copies made before 0.2 have none; a computer that has the review copy or audio.m4a on disk adds one later, under a claim.
-- meta.json's `source` is `{ name, size, path }`. A computer where the original is online only (Drive's streaming mode) can't read it for its id, so it looks for a meta.json with the same `path` and `size` (or `name` and `size`, if the file moved) and plays those copies. The player reads review copies a GOP at a time (byte ranges through `cmedia://`), so a feature-length cut never sits in memory.
+- meta.json's `source` is `{ name, size, path, mtime, hash }` (`mtime` and `hash` since format 6; see Content ids). A computer where the original is online only (Drive's streaming mode) can't read it for its id, so it looks for a meta.json with the same `path` and `size` (or `name` and `size`, if the file moved) and plays those copies. The player reads review copies a GOP at a time (byte ranges through `cmedia://`), so a feature-length cut never sits in memory.
 - A claim is refreshed every 30 seconds while ffmpeg runs and counts as stale after 3 minutes. Another computer takes over only a stale claim, and only for a file it has locally.
 - Rust refuses writes outside `cerno-data/`, refuses to overwrite `project.json`, and appends only to this computer's own notes file.
 
@@ -54,6 +55,12 @@ A trail is `<folder scope>/<name words>|<words after the version>`, for example 
 
 The id is 16 hex characters of xxh3 over the file size, the first MiB and the last MiB. For a sequence it covers the frame count and the first and last frames. Renaming or moving a file keeps its id, so its notes and review copies follow it.
 
+Two files that differ only in the middle get the same id that way: a sequence with a few frames rendered again, or an export that happens to be as big as the last one. So (format 6):
+
+- The computer that makes the review copies records which file they're of: its date (`source.mtime`) and a hash of all of it (`source.hash`: 32 hex of xxh3-128 over the bytes, or for a sequence over each frame's size as a little-endian u64 and then its bytes). Sources over 8 GB get their hash later, if another file needs comparing with them; so do copies made before 0.4, if the file they were made from is still there and no newer than they are.
+- A file with an id whose copies were made from exactly it (same path, size and date) needs nothing more. Any other one is read through once, in the background, while no review copies are being made. If its hash isn't `source.hash`, its id becomes 16 hex of xxh3 over `cerno-split:<id>:<its hash>`, so it gets its own review copies and notes, and every computer works out the same id for it.
+- Each computer remembers hashes by path, size and date (`hashes.json` in its config folder), so a file is read through once. Online-only files never are.
+
 ## Client links
 
 A link is `https://review.forme.md/s/<id>#<key>`. `<key>` is 32 random bytes in hex. Browsers never send the `#fragment` to a server.
@@ -71,15 +78,17 @@ A wrong password gives the wrong content key, so the manifest won't open. The se
 
 AES-256-GCM in 1 MiB chunks: `"CRN1"`, an 8-byte random nonce base, a u32 chunk size, a u64 plain length, then each chunk's ciphertext with its 16-byte tag. A chunk's nonce is the base followed by its u32 index. Its additional data is `<name>:<index>:<1 if last else 0>`, so chunks can't be reordered, cut short or swapped between files.
 
+Chunk `i` starts at byte `24 + i × (1 MiB + 16)`, so any stretch of a file can be fetched and opened on its own. The client's browser reads long copies that way (`src/lib/sealedSource.ts`): the first chunk, then a few chunks at a time around the playhead. Sound over five minutes long plays from `audio.m4a` the same way (`src/player/segments.ts`).
+
 Files are named `manifest` and `<media id>.<file>` (for example `3f9c0a7e12b45d68.review.mp4`). The manifest is JSON:
 
 ```json
 { "format": 1, "title": "sh010, sh020", "from": "Evan", "createdAt": 1766200000000, "downloads": false,
-  "items": [{ "id": "<media id>", "shot": "sh010", "label": "v003", "name": "sh010_anim_v003.mov", "kind": "movie", "meta": { }, "files": ["review.mp4", "scrub.mp4", "poster.jpg", "strip.jpg"] }],
+  "items": [{ "id": "<media id>", "shot": "sh010", "label": "v003", "name": "sh010_anim_v003.mov", "kind": "movie", "meta": { }, "files": ["review.mp4", "audio.m4a", "scrub.mp4", "poster.jpg", "strip.jpg"] }],
   "notes": [] }
 ```
 
-`notes` holds the team's events on those versions if the sharer chose to include them.
+`notes` holds the team's events on those versions if the sharer chose to include them. `meta` is the version's meta.json with only the original's name and size under `source`: where it is on the team's drive stays with the team.
 
 ### Notes through a link
 
@@ -94,28 +103,35 @@ Base URL `https://review.forme.md` (`service/`). Everything is JSON except files
 
 | Request | Who | What |
 |---|---|---|
-| `GET /api/config` | anyone | `{ signIn }`: whether making links needs sign-in |
-| `POST /api/shares` | signed-in device | `{ id, expires, downloads, password, size, att, device, at, sig }` → `{ token }`. `sig` is the device's Ed25519 signature of sha256(`cerno-share:<id>:<expires>:<size>:<at>`). `att` is the Forme account attestation for the device. Up to 4 GB and 31 days. |
+| `GET /api/config` | anyone | `{ signIn, maxLink }`: whether making links needs sign-in, and the most one link may hold (bytes) |
+| `POST /api/shares` | signed-in device | `{ id, expires, downloads, password, size, team, att, device, at, sig }` → `{ token }`. `sig` is the device's Ed25519 signature of sha256(`cerno-share:<id>:<expires>:<size>:<at>`). `att` is the Forme account attestation for the device. `team` is the project (see Storage). Up to 20 GB and 31 days. 507 when the project's or the person's links are at their cap. |
+| `POST /api/usage` | signed-in device | `{ team, att, device, at, sig }` → `{ used, cap }`, in bytes. `sig` is over sha256(`cerno-usage:<team>:<at>`). |
 | `PUT /api/shares/<id>/files/<name>?part=<n>` | owner (Bearer token) | a 32 MiB part of a sealed file, in order (the last part may be sent again) |
 | `POST /api/shares/<id>/ready` | owner | finishes the upload; the link opens from now on |
 | `GET /api/shares/<id>` | anyone | `{ id, expires, password, downloads, ready, files: [{ name, size }] }` |
-| `GET /api/shares/<id>/files/<name>` | anyone | the sealed file |
+| `GET /api/shares/<id>/files/<name>` | anyone | the sealed file, or the part of it a `Range` header asks for (206, 416 past the end) |
 | `POST /api/shares/<id>/notes` | anyone | `{ box }`, one sealed event, up to 64 KB and 2000 per link. With the owner's token it's marked `team`. |
 | `GET /api/shares/<id>/notes?after=<seq>` | anyone | `{ notes: [{ seq, box, team? }] }` |
 | `DELETE /api/shares/<id>` | owner | deletes the link, its files and notes now |
 | `GET /live/<room>` | anyone | WebSocket: every sealed message is forwarded to the room's other sockets; nothing is kept; up to 64 people |
 | `GET /s/<id>` | anyone | the client viewer page |
 
-An expired link answers 410 and its Durable Object deletes the record, notes and R2 files with an alarm.
+An expired link answers 410 and its Durable Object deletes the record, notes and R2 files with an alarm. So does a link whose upload stopped halfway, a day after its last part.
+
+### Storage
+
+A project's links may hold 50 GB together, and so may one person's across projects. A link's size is set aside when it's made and given back when it's taken down or expires. `team` is the first 32 hex of sha256("cerno-team:" + the project's `live` key): the service can tell that two links are from one project, not which project it is. One `Ledger` Durable Object per project and per person keeps `{ link: [bytes, until] }`; a link that's a day past its end no longer counts even if nobody said it's gone.
 
 ## Live messages
 
 Sealed text over `/live/<room>` with a key from HKDF(project or link key, info "cerno-live-v1"). The room is the project's `live` key from `project.json`, or a link's key. Messages (`src/lib/live.ts`):
 
-- `here` (presence every few seconds: name, color, desktop or web, session, driving), `bye`
+- `here` (presence every few seconds: name, color, desktop or web, session, driving), `bye`. In a session the leader's also names what it's about (`items`: the media ids of the open review list, or of the version on screen), and everyone's says how much of it they can play now (`ready`: `{ have, of, pct }`), which makes "3 of 4 ready"
 - `state` from the driver on every change and every second: `{ session, shot, media, frame, playing, rate, at }`
 - `ping` and `pong` for clock sync (best of five round trips)
-- `pointer` (laser, about 30 per second), `stroke` (live drawing)
+- `pointer` (laser, about 30 per second), `stroke` (live drawing), `sheet` (finished strokes not saved yet, from number `from` on)
 - `ask`, `give` (hand over control), `end`
 
 A follower works out where the driver is now as `frame + (now − at) × fps × rate`. Under one frame off it does nothing. Up to three frames off it changes speed by at most 3%. Further off, it jumps.
+
+Joining or starting a session gets its review copies onto this computer first: copies still to be made here go to the front of the line, and online-only ones are downloaded, the version on screen before the rest. The leader can start anyway; whoever is still waiting sees the poster frame, then catches up.

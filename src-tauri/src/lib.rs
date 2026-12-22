@@ -4,24 +4,30 @@
 //! ffmpeg, serves them to the player, and talks to other Forme apps.
 
 mod check;
+mod color;
+mod copies;
 mod ffmpeg;
+mod hash;
 mod ids;
 mod menu;
 mod pairing;
 mod proxy;
 mod scan;
 mod store;
+mod upgrade;
 mod watch;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_color;
 
 use base64::Engine;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 struct AppState {
@@ -34,6 +40,10 @@ struct AppState {
     roots: Mutex<HashSet<PathBuf>>,
     watcher: Mutex<Option<watch::FolderWatcher>>,
     maker: proxy::Maker,
+    hashes: Arc<hash::Known>,
+    checker: hash::Checker,
+    /// The live session's copies being downloaded.
+    fetching: Arc<copies::Turn>,
     /// A `cerno://` link that arrived before the window asked for it.
     pending_link: Mutex<Option<String>>,
 }
@@ -93,13 +103,17 @@ async fn scan_folder(state: State<'_, AppState>, root: String) -> Result<Vec<sca
 #[tauri::command]
 async fn media_ids(state: State<'_, AppState>, root: String, items: Vec<Vec<String>>) -> Result<Vec<String>, String> {
     let root = state.root(&root)?;
+    let hashes = state.hashes.clone();
     blocking(move || {
         let mut copies = None;
         items
             .iter()
             .map(|paths| {
                 let id = ids::media_id(&root, paths);
-                if !id.is_empty() || paths.len() != 1 {
+                if !id.is_empty() {
+                    return hash::settle(&root, paths, id, &hashes);
+                }
+                if paths.len() != 1 {
                     return id;
                 }
                 // Online only here: a teammate may have prepared it already.
@@ -112,6 +126,14 @@ async fn media_ids(state: State<'_, AppState>, root: String, items: Vec<Vec<Stri
             .collect()
     })
     .await
+}
+
+/// Make sure of these ids in the background: items that aren't the file their
+/// copies were made from (hash.rs). "ids:changed" follows if one was wrong.
+#[tauri::command]
+fn confirm_ids(state: State<AppState>, root: String, items: Vec<hash::Ask>, name: String) -> Result<(), String> {
+    state.checker.add(&state.root(&root)?, items, &name);
+    Ok(())
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -136,6 +158,42 @@ async fn download_files(app: AppHandle, state: State<'_, AppState>, root: String
         })
     })
     .await?
+}
+
+/// For each id: are its review copies on this disk ("here"), in the cloud ("cloud") or not made ("none")?
+#[tauri::command]
+async fn copies_here(state: State<'_, AppState>, root: String, ids: Vec<String>) -> Result<Vec<&'static str>, String> {
+    let root = state.root(&root)?;
+    blocking(move || ids.iter().map(|id| copies::state(&root, id)).collect()).await
+}
+
+/// Download one item's review copies for a live session ("copies:progress"
+/// says how far). False if another one was asked for, or `stop_fetching` came.
+#[tauri::command]
+async fn fetch_copies(app: AppHandle, state: State<'_, AppState>, root: String, id: String) -> Result<bool, String> {
+    let root = state.root(&root)?;
+    let turns = state.fetching.clone();
+    let turn = turns.take();
+    blocking(move || {
+        let mut last = -1.0f64;
+        copies::fetch(
+            &root,
+            &id,
+            || turns.is(turn),
+            |pct| {
+                if pct - last >= 0.01 || pct >= 1.0 {
+                    last = pct;
+                    let _ = app.emit("copies:progress", DownloadProgress { path: id.clone(), pct });
+                }
+            },
+        )
+    })
+    .await?
+}
+
+#[tauri::command]
+fn stop_fetching(state: State<AppState>) {
+    state.fetching.take();
 }
 
 #[tauri::command]
@@ -446,7 +504,12 @@ pub fn run() {
             let secret = store::device_secret(&config_dir).map_err(Box::<dyn std::error::Error>::from)?;
             let public = store::public_key(&secret).map_err(Box::<dyn std::error::Error>::from)?;
             let maker = proxy::Maker::start(app.handle().clone(), public.clone());
-            app.manage(AppState { config_dir, pairing_dir, secret, public, roots: Mutex::new(HashSet::new()), watcher: Mutex::new(None), maker, pending_link: Mutex::new(None) });
+            let hashes = Arc::new(hash::Known::load(config_dir.join("hashes.json")));
+            let handle = app.handle().clone();
+            let checker = hash::Checker::start(hashes.clone(), public.clone(), maker.idle(), move || {
+                let _ = handle.emit("ids:changed", ());
+            });
+            app.manage(AppState { config_dir, pairing_dir, secret, public, roots: Mutex::new(HashSet::new()), watcher: Mutex::new(None), maker, hashes, checker, fetching: Arc::default(), pending_link: Mutex::new(None) });
             // macOS hands links to the running app as Apple events.
             #[cfg(desktop)]
             {
@@ -484,7 +547,11 @@ pub fn run() {
             pick_folder,
             scan_folder,
             media_ids,
+            confirm_ids,
             download_files,
+            copies_here,
+            fetch_copies,
+            stop_fetching,
             read_text,
             write_text,
             append_lines,

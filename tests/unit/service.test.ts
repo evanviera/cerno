@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { handleApi, MemoryStore, PART_BYTES } from "../../service/core.js";
+import { handleApi, hold, MemoryStore, parseRange, PART_BYTES, piecesOf } from "../../service/core.js";
 import { attestationBytes, signText } from "../../src/lib/account.js";
 import { publicKey } from "../../src/lib/events.js";
 
@@ -13,12 +13,12 @@ function call(store: MemoryStore, path: string, init: RequestInit = {}, env = {}
   return handleApi(new Request(`${base}${path}`, init), store, env, now);
 }
 
-async function make(store: MemoryStore, opts: { size?: number; att?: unknown; env?: object; now?: number } = {}) {
-  const id = "AAAAAAAAAAAAAAA1";
+async function make(store: MemoryStore, opts: { size?: number; att?: unknown; env?: object; now?: number; id?: string; team?: string } = {}) {
+  const id = opts.id ?? "AAAAAAAAAAAAAAA1";
   const now = opts.now ?? Date.now();
   const expires = now + 86_400_000;
   const size = opts.size ?? 100;
-  const body = { id, expires, downloads: false, password: false, size, att: opts.att ?? null, device, at: now, sig: signText(`cerno-share:${id}:${expires}:${size}`, now, secret) };
+  const body = { id, expires, downloads: false, password: false, size, team: opts.team, att: opts.att ?? null, device, at: now, sig: signText(`cerno-share:${id}:${expires}:${size}`, now, secret) };
   const res = await call(store, "/api/shares", { method: "POST", body: JSON.stringify(body) }, opts.env, now);
   return { id, res, token: res.ok ? ((await res.json()) as { token: string }).token : "" };
 }
@@ -80,5 +80,66 @@ describe("review service", () => {
     const at = Date.now();
     const att = { v: 1, email: "evan@example.com", device, at, sig: bytesToHex(ed25519.sign(attestationBytes({ email: "evan@example.com", device, at }), Uint8Array.from(Buffer.from(acct, "hex")))) };
     expect((await make(new MemoryStore(), { env, att })).res.status).toBe(200);
+  });
+
+  it("serves any stretch of a file, across its parts", async () => {
+    expect(piecesOf([600, 400, 10], 590, 1005)).toEqual([
+      { part: 0, offset: 590, length: 10 },
+      { part: 1, offset: 0, length: 400 },
+      { part: 2, offset: 0, length: 5 }
+    ]);
+    expect(parseRange("bytes=0-99", 1000)).toEqual([0, 100]);
+    expect(parseRange("bytes=900-5000", 1000)).toEqual([900, 1000]);
+    expect(parseRange("bytes=900-", 1000)).toEqual([900, 1000]);
+    for (const bad of [null, "bytes=1000-", "bytes=5-2", "bytes=-5", "bytes=0-1,4-5", "items=0-1"]) expect(parseRange(bad, 1000)).toBeNull();
+
+    const store = new MemoryStore();
+    const { id, token } = await make(store, { size: 4096 });
+    const auth = { authorization: `Bearer ${token}` };
+    const name = "0123456789abcdef.audio.m4a";
+    await call(store, `/api/shares/${id}/files/manifest`, { method: "PUT", headers: auth, body: new Uint8Array(10) });
+    for (const [part, n] of [[0, 600], [1, 400]]) await call(store, `/api/shares/${id}/files/${name}?part=${part}`, { method: "PUT", headers: auth, body: new Uint8Array(n).fill(part + 1) });
+    await call(store, `/api/shares/${id}/ready`, { method: "POST", headers: auth });
+    const res = await call(store, `/api/shares/${id}/files/${name}`, { headers: { range: "bytes=598-602" } });
+    expect(res.status).toBe(206);
+    expect(res.headers.get("content-range")).toBe("bytes 598-602/1000");
+    expect([...new Uint8Array(await res.arrayBuffer())]).toEqual([1, 1, 2, 2, 2]);
+    const past = await call(store, `/api/shares/${id}/files/${name}`, { headers: { range: "bytes=1000-1001" } });
+    expect([past.status, past.headers.get("content-range")]).toEqual([416, "bytes */1000"]);
+  });
+
+  it("holds a team's links to a cap, and gives the room back when one goes", async () => {
+    const store = new MemoryStore();
+    const team = "ab".repeat(16);
+    const env = { teamCap: 1000 };
+    const usage = async (secretHex = secret) => {
+      const at = Date.now();
+      const body = { team, device: publicKey(secretHex), at, sig: signText(`cerno-usage:${team}`, at, secretHex) };
+      return (await call(store, "/api/usage", { method: "POST", body: JSON.stringify(body) }, env)).json();
+    };
+    const a = await make(store, { id: "AAAAAAAAAAAAAAA1", size: 600, team, env });
+    expect(a.res.status).toBe(200);
+    expect(await usage()).toEqual({ used: 600, cap: 1000 });
+    const full = await make(store, { id: "AAAAAAAAAAAAAAA2", size: 500, team, env });
+    expect(full.res.status).toBe(507);
+    expect(((await full.res.json()) as { error: string }).error).toContain("Take down a link");
+    // Another project has its own room. So does an app from before 0.4, which doesn't say which project it is.
+    expect((await make(store, { id: "AAAAAAAAAAAAAAA3", size: 900, team: "cd".repeat(16), env })).res.status).toBe(200);
+    expect((await make(store, { id: "AAAAAAAAAAAAAAA4", size: 900, env })).res.status).toBe(200);
+    await call(store, `/api/shares/${a.id}`, { method: "DELETE", headers: { authorization: `Bearer ${a.token}` } }, env);
+    expect(await usage()).toEqual({ used: 0, cap: 1000 });
+    expect((await make(store, { id: "AAAAAAAAAAAAAAA2", size: 500, team, env })).res.status).toBe(200);
+    // Usage is only for someone with a key, about a project whose name they know.
+    expect((await call(store, "/api/usage", { method: "POST", body: JSON.stringify({ team, device, at: Date.now(), sig: "00".repeat(64) }) }, env)).status).toBe(401);
+  });
+
+  it("counts a link until a day after its end, even if nobody says it's gone", () => {
+    const day = 86_400_000;
+    const one = hold({}, "a", 700, day, 1000, 0);
+    expect(one.ok).toBe(true);
+    expect(hold(one.held, "b", 400, 3 * day, 1000, day)).toMatchObject({ ok: false, used: 700 });
+    expect(hold(one.held, "b", 400, 3 * day, 1000, 2 * day + 1)).toMatchObject({ ok: true, used: 400 });
+    // The same link again (a retry) isn't counted twice.
+    expect(hold(one.held, "a", 700, day, 1000, 0)).toMatchObject({ ok: true, used: 700 });
   });
 });

@@ -3,10 +3,13 @@ import type { CernoEvent, EventBody } from "../lib/events";
 import type { ShareInfoPublic, ShareManifest } from "../lib/share";
 import { newSecret, signEvent, verifyEvent } from "../lib/events.js";
 import { contentKey } from "../lib/seal.js";
-import { clientAllowed, fetchOpen, fileName, listNotes, postNote, readManifest, shareInfo } from "../lib/share.js";
+import { clientAllowed, fetchOpen, fileName, fileUrl, listNotes, postNote, readManifest, shareInfo } from "../lib/share.js";
+import { sealedSource } from "../lib/sealedSource.js";
+import type { Buffered, ByteSource } from "../player/bytes";
+import { CopyPool } from "./pool.js";
 
-// One client link in the browser: open it (with its password), download and
-// unseal its review copies, and keep its notes in step with the team.
+// One client link in the browser: open it (with its password), read and unseal
+// its review copies as they play, and keep its notes in step with the team.
 
 export interface LinkPlace {
   id: string;
@@ -52,7 +55,10 @@ export interface ShareLink {
   unlock(password: string): Promise<void>;
   /** Unsealed bytes of one of an item's files, fetched once. */
   file(media: string, name: string): Promise<Uint8Array>;
-  progress: Record<string, number>;
+  /** One of an item's files, read a stretch at a time (review and scrub copies, sound). */
+  source(media: string, name: string): Promise<ByteSource>;
+  /** The same, buffered for a player. It stays in memory for a while after the player closes, so going back to a version is quick. */
+  copy(media: string, name: "review.mp4" | "scrub.mp4"): Promise<Buffered>;
   post(body: EventBody, name: string): Promise<CernoEvent>;
 }
 
@@ -63,9 +69,10 @@ export function useShareLink(service: string, place: LinkPlace | null): ShareLin
   const [manifest, setManifest] = useState<ShareManifest | null>(null);
   const [remote, setRemote] = useState<{ event: CernoEvent; team: boolean }[]>([]);
   const [mine, setMine] = useState<CernoEvent[]>([]);
-  const [progress, setProgress] = useState<Record<string, number>>({});
   const ckey = useRef<Uint8Array | null>(null);
   const cache = useRef(new Map<string, Promise<Uint8Array>>());
+  const sources = useRef(new Map<string, Promise<ByteSource>>());
+  const pool = useRef(new CopyPool());
 
   const open = useCallback(
     async (password: string) => {
@@ -135,13 +142,32 @@ export function useShareLink(service: string, place: LinkPlace | null): ShareLin
       let p = cache.current.get(n);
       if (!p) {
         if (!place || !ckey.current) return Promise.reject(new Error("The link isn't open."));
-        p = fetchOpen(service, place.id, ckey.current, n, (q) => setProgress((s) => ({ ...s, [n]: q })));
+        p = fetchOpen(service, place.id, ckey.current, n);
         p.catch(() => cache.current.delete(n));
         cache.current.set(n, p);
       }
       return p;
     },
     [service, place]
+  );
+
+  const source = useCallback(
+    (media: string, name: string) => {
+      const n = fileName(media, name);
+      let p = sources.current.get(n);
+      if (!p) {
+        if (!place || !ckey.current) return Promise.reject(new Error("The link isn't open."));
+        p = sealedSource(fileUrl(service, place.id, n), ckey.current, n);
+        p.catch(() => sources.current.delete(n));
+        sources.current.set(n, p);
+      }
+      return p;
+    },
+    [service, place]
+  );
+  const copy = useCallback(
+    async (media: string, name: "review.mp4" | "scrub.mp4") => pool.current.open(fileName(media, name), await source(media, name), name === "review.mp4" ? "review" : "scrub"),
+    [source]
   );
 
   const post = useCallback(
@@ -160,5 +186,5 @@ export function useShareLink(service: string, place: LinkPlace | null): ShareLin
     [service, place]
   );
 
-  return { phase, error, info, manifest, events, unlock: open, file, progress, post };
+  return { phase, error, info, manifest, events, unlock: open, file, source, copy, post };
 }

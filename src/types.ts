@@ -80,9 +80,12 @@ export interface MediaMeta {
   scrub?: boolean;
   /** True when wave.bin holds the sound's waveform (copies made since 0.2.0; older ones get one later). */
   wave?: boolean;
+  /** "bt709" once the copies' color is known to be right (since 0.4; older ones are checked, and made again if needed). */
+  color?: string;
   /** Source codec as ffprobe names it ("prores", "h264"...). */
   codec?: string;
-  source: { name: string; size: number; path?: string };
+  /** The file the copies were made from. mtime and hash (xxh3-128 of all of it) are there since 0.4. */
+  source: { name: string; size: number; path?: string; mtime?: number; hash?: string };
   /** Which encoder made the proxy, and the app version. */
   encoder: string;
   app: string;

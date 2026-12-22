@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Backend } from "../ipc";
-import type { AppConfig, MediaItem, Shot, Stroke } from "../types";
+import type { AppConfig, MediaItem, Shot } from "../types";
 import type { Command } from "../lib/keymap";
 import type { Note, ReviewList } from "../lib/state";
 import type { Prefs } from "../lib/prefs";
 import { useProject } from "./useProject.js";
 import { useMedia, type MediaLoader } from "../player/useMedia.js";
 import type { PlayerState } from "../player/player";
-import { statusOf } from "../lib/state.js";
+import { noteBeside, statusOf } from "../lib/state.js";
 import { latest, findMedia } from "../lib/shots.js";
 import { PANEL } from "../lib/prefs.js";
 import { Resizer, STAGE_MIN, useWindowWidth } from "./Resizer.js";
@@ -19,14 +19,15 @@ import { TopBar } from "./TopBar.js";
 import { Viewer, type CompareMode } from "./Viewer.js";
 import { Transport } from "./Transport.js";
 import { NotesPanel, type NotesPanelHandle } from "./NotesPanel.js";
-import type { Tool } from "./DrawLayer";
+import { useNoteDrawing } from "./useNoteDrawing.js";
 import { useReviewKeys } from "./useReviewKeys.js";
-import { runPlayback } from "./playbackKeys.js";
-import { Shortcuts } from "./Shortcuts.js";
+import { runDrawing, runPlayback } from "./playbackKeys.js";
+import { useKeymap } from "./Shortcuts.js";
 import { ListDialog } from "./ListDialog.js";
 import { useCorrections } from "./useCorrections.js";
 import { useLive } from "./useLive.js";
-import { serviceUrl } from "../lib/live.js";
+import { useSessionCopies } from "./useSessionCopies.js";
+import { serviceUrl, sessionItems } from "../lib/live.js";
 import { SessionControls } from "./SessionControls.js";
 import { ShareDialog } from "./ShareDialog.js";
 import { useShares } from "./useShares.js";
@@ -43,28 +44,28 @@ interface Props {
   prefs: Prefs;
   setPrefs: (p: Partial<Prefs>) => void;
   onSettings: () => void;
+  onKeys: () => void;
   onOpenFolder: () => void;
   onConfig: (c: AppConfig) => void;
   link: { media: string; frame: number } | null;
 }
 
-export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, onSettings, onOpenFolder, onConfig, link }: Props) {
+export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, onSettings, onKeys, onOpenFolder, onConfig, link }: Props) {
   const project = useProject(backend, root, secret, config.name);
   const { shots, metas, state, me } = project;
   const [shotKey, setShotKey] = useState<string | null>(null);
   const [mediaId, setMediaId] = useState<string | null>(null);
   const [list, setList] = useState<ReviewList | null>(null);
-  const [tool, setTool] = useState<Tool>(null);
-  const [pending, setPending] = useState<Stroke[]>([]);
   const [activeNote, setActiveNote] = useState<string | null>(null);
   const [compare, setCompare] = useState<{ mode: CompareMode; other: string; split: number; opacity: number; offset: number } | null>(null);
   const [pstate, setPstate] = useState<PlayerState | null>(null);
-  const [dialog, setDialog] = useState<null | "keys" | "list" | "share">(null);
+  const [dialog, setDialog] = useState<null | "list" | "share">(null);
   const [toast, setToast] = useState<string | null>(null);
   const [liveKey, setLiveKey] = useState<{ key: string; title: string } | null>(null);
   const notesRef = useRef<NotesPanelHandle>(null);
   const guidesWere = useRef<Partial<Prefs> | null>(null);
   const winW = useWindowWidth();
+  useKeymap();
   const jRate = useRef(1);
 
   // Stay on the item you're looking at when its shot changes (someone combined or separated versions).
@@ -79,18 +80,21 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   lastItem.current = item?.id || null;
   const meta = item?.id ? metas[item.id] ?? null : null;
 
-  // Open a cerno:// link once the shots are known.
+  // Open a cerno:// link once the shots are known, once: a later change in the folder never pulls you back.
+  const followed = useRef<typeof link>(null);
+  const landed = useRef<typeof link>(null);
   useEffect(() => {
-    if (!link) return;
+    if (!link || followed.current === link) return;
     const hit = findMedia(shots, link.media);
     if (hit) {
+      followed.current = link;
       setShotKey(hit.shot.key);
       setMediaId(hit.item.id);
     }
   }, [link, shots]);
 
   const loader: MediaLoader | null = useMemo(
-    () => (item?.id && meta ? { key: item.id, meta, bytes: (f) => backend.readMedia(root, item.id, f), source: (f) => backend.mediaSource(root, item.id, f), streamUrl: (f) => backend.mediaUrl(root, item.id, f), imageUrl: async (f) => backend.mediaUrl(root, item.id, f) } : null),
+    () => (item?.id && meta ? { key: `${item.id} ${meta.madeAt}`, meta, bytes: (f) => backend.readMedia(root, item.id, f), source: (f) => backend.mediaSource(root, item.id, f), streamUrl: (f) => backend.mediaUrl(root, item.id, f), imageUrl: async (f) => backend.mediaUrl(root, item.id, f) } : null),
     [backend, root, item?.id, meta]
   );
   const media = useMedia(loader);
@@ -99,7 +103,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const otherLabel = otherHit && otherHit.shot.key !== shot?.key ? `${otherHit.shot.name} ${otherHit.item.label}` : otherItem?.label ?? "";
   const otherMeta = otherItem ? metas[otherItem.id] ?? null : null;
   const otherLoader: MediaLoader | null = useMemo(
-    () => (otherItem && otherMeta ? { key: `cmp:${otherItem.id}`, meta: { ...otherMeta, hasAudio: false }, bytes: (f) => backend.readMedia(root, otherItem.id, f), source: (f) => backend.mediaSource(root, otherItem.id, f), imageUrl: async (f) => backend.mediaUrl(root, otherItem.id, f), maxFrames: 36, lean: true } : null),
+    () => (otherItem && otherMeta ? { key: `cmp:${otherItem.id} ${otherMeta.madeAt}`, meta: { ...otherMeta, hasAudio: false }, bytes: (f) => backend.readMedia(root, otherItem.id, f), source: (f) => backend.mediaSource(root, otherItem.id, f), imageUrl: async (f) => backend.mediaUrl(root, otherItem.id, f), maxFrames: 36, lean: true } : null),
     [backend, root, otherItem?.id, otherMeta]
   );
   const otherMedia = useMedia(otherLoader);
@@ -164,8 +168,19 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
 
+  // Copies made again while you're on them (their color put right) open where you were.
+  const lastAt = useRef({ id: "", frame: 0 });
   useEffect(() => {
-    if (link && media.player && item?.id === link.media) void media.player.seek(link.frame);
+    const { id, frame } = lastAt.current;
+    if (media.player && frame > 0 && id === item?.id) void media.player.seek(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [media.player]);
+  if (media.player && pstate && item?.id) lastAt.current = { id: item.id, frame: pstate.frame };
+
+  useEffect(() => {
+    if (!link || landed.current === link || !media.player || item?.id !== link.media) return;
+    landed.current = link;
+    void media.player.seek(link.frame);
   }, [link, media.player, item?.id]);
 
   const frame = pstate?.frame ?? 0;
@@ -191,43 +206,54 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
     shot: shot?.key ?? null,
     fps: media.player?.fps ?? 24,
     pstate,
+    items: sessionItems(list?.items, item?.id || null),
     onFollow: (s, m) => {
       const hit = findMedia(shots, m);
       setShotKey(hit?.shot.key ?? s);
       setMediaId(m);
     }
   });
+  useSessionCopies(backend, project, live, item?.id || null);
   const flash = (t: string) => {
     setToast(t);
     window.setTimeout(() => setToast((c) => (c === t ? null : c)), 2600);
   };
-  const shares = useShares({ backend, project, config });
+  const shares = useShares({ backend, project, config, flash });
   const suite = useSuite({ backend, project, config, flash });
 
   // Stable, with ready/poster/newList below, so the shot list doesn't re-render with every frame.
   const pick = useCallback((s: Shot, v?: MediaItem) => {
     setShotKey(s.key);
     setMediaId(v?.id ?? null);
-    setPending([]);
     setActiveNote(null);
     setCompare(null);
   }, []);
-
-  const saveNote = async (text: string, range: boolean) => {
-    if (!item?.id) return;
-    const loop = pstate?.loop;
-    const e = await project.add({ kind: "note", media: item.id, frame: range && loop ? loop.in : frame, frameEnd: range && loop ? loop.out : undefined, text, drawing: pending.length ? pending : undefined });
-    setPending([]);
-    setTool((t) => (t === "pointer" ? t : null));
-    setActiveNote(e.id);
-    live.clearLive();
-  };
 
   const selectNote = (n: Note) => {
     setActiveNote(n.id);
     if (n.media !== item?.id) return;
     media.player?.pause();
     void media.player?.seek(n.frame);
+  };
+
+  const drawing = useNoteDrawing({
+    itemId: item?.id ?? null,
+    notes,
+    me,
+    live,
+    goTo: selectNote,
+    edit: (n, strokes) => project.add({ kind: "edit", target: n.id, drawing: strokes }).then(() => true),
+    remove: (n) => project.add({ kind: "delete", target: n.id }).then(() => true),
+    flash
+  });
+  const saveNote = async (text: string, range: boolean) => {
+    if (!item?.id) return;
+    const loop = pstate?.loop;
+    const e = await project.add({ kind: "note", media: item.id, frame: range && loop ? loop.in : frame, frameEnd: range && loop ? loop.out : undefined, text, drawing: drawing.strokes.length ? drawing.strokes : undefined });
+    drawing.reset();
+    drawing.setTool((t) => (t === "pointer" ? t : null));
+    setActiveNote(e.id);
+    live.clearLive();
   };
 
   const versions = shot?.versions.filter((v) => v.id) ?? [];
@@ -251,6 +277,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
 
   useReviewKeys((c: Command) => {
     if (runPlayback(c, p, frame, jRate)) return;
+    if (meta && runDrawing(c, drawing, p)) return;
     if (meta && view.run(c)) return;
     switch (c) {
       case "playAll":
@@ -279,22 +306,14 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
         break;
       case "prevNote":
       case "nextNote": {
-        const sorted = [...notes].sort((a, b) => a.frame - b.frame);
-        const next = c === "nextNote" ? sorted.find((n) => n.frame > frame) : [...sorted].reverse().find((n) => n.frame < frame);
+        const next = noteBeside(notes, frame, c === "nextNote" ? 1 : -1);
         if (next) selectNote(next);
         break;
       }
-      case "draw":
-        setTool((t) => (t && t !== "pointer" ? null : "pen"));
-        p?.pause();
-        break;
       case "note":
         p?.pause();
         notesRef.current?.focus();
         setPrefs({ showNotes: true });
-        break;
-      case "undoStroke":
-        setPending((s) => s.slice(0, -1));
         break;
       case "approve":
         if (item?.id) void project.add({ kind: "status", media: item.id, status: "approved" }).then(() => flash(`${item.label} approved`));
@@ -311,7 +330,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
         setPrefs({ showList: !prefs.showList });
         break;
       case "help":
-        setDialog("keys");
+        onKeys();
         break;
     }
   });
@@ -334,15 +353,15 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
       <Viewer
         media={media}
         meta={meta}
+        poster={poster(item)}
         state={pstate}
         notes={notes}
         activeNote={activeNote}
-        pending={pending}
-        tool={tool}
+        drawing={drawing}
         color={prefs.penColor}
         width={prefs.penWidth}
         hold={prefs.hold}
-        ghost={prefs.ghost}
+        ghosts={prefs.ghost ? prefs.ghostCount : 0}
         strip={meta.kind !== "image" ? backend.mediaUrl(root, item.id, "strip.jpg") : null}
         compare={compare && otherItem ? { mode: compare.mode, media: otherMedia, label: otherLabel, mainLabel: item.label, offset: compare.offset, split: compare.split, opacity: compare.opacity } : null}
         live={live.overlay}
@@ -353,10 +372,8 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
         jumping={view.jumping}
         onJumping={view.setJumping}
         fitted={view.fitted}
-        onStroke={(s) => {
-          setPending((list) => [...list, s]);
-          live.clearLive();
-        }}
+        onStroke={(s) => (drawing.add(s), live.clearLive())}
+        onEditDrawing={drawing.pickUp}
         onDrawing={live.drawing}
         onPointer={live.pointer}
         onSeek={(f, drag) => {
@@ -413,10 +430,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
             compareWith={compare?.other ?? null}
             allShots={shots}
             ready={ready}
-            onVersion={(v) => {
-              setMediaId(v.id);
-              setPending([]);
-            }}
+            onVersion={(v) => setMediaId(v.id)}
             onEditVersions={() => versionFixes.edit(shot)}
             onStatus={(s) => item.id && void project.add({ kind: "status", media: item.id, status: s })}
             onCompare={(mode, other) => setCompare(mode && other ? { mode, other, split: compare?.split ?? 0.5, opacity: compare?.opacity ?? 0.5, offset: compare?.offset ?? 0 } : null)}
@@ -424,7 +438,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
               <>
                 <SessionControls live={live} />
                 <button className="btn" data-testid="share" onClick={() => setDialog("share")}>
-                  Share
+                  {shares.job && !shares.job.made && !shares.job.error ? `Sharing ${Math.round(shares.job.p * 100)}%` : "Share"}
                 </button>
                 <MoreMenu
                   backend={backend}
@@ -443,7 +457,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
                   onEditVersions={() => versionFixes.edit(shot)}
                   onNewList={newList}
                   onOpenFolder={onOpenFolder}
-                  onKeys={() => setDialog("keys")}
+                  onKeys={onKeys}
                   onSettings={onSettings}
                 />
               </>
@@ -476,7 +490,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           <Transport
             state={pstate}
             isStill={meta.kind === "image"}
-            tool={tool}
+            drawing={drawing}
             color={prefs.penColor}
             width={prefs.penWidth}
             onPlay={() => p?.toggle()}
@@ -487,14 +501,9 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
               setPrefs({ muted: !prefs.muted });
               p?.setMuted(!prefs.muted);
             }}
-            onTool={(t) => {
-              setTool(t);
-              if (t) p?.pause();
-            }}
+            onTool={(t) => (drawing.setTool(t), t && p?.pause())}
             onColor={(c) => setPrefs({ penColor: c })}
             onWidth={(w) => setPrefs({ penWidth: w })}
-            onUndo={() => setPending((s) => s.slice(0, -1))}
-            canUndo={pending.length > 0}
             right={
               <>
               {compare && (
@@ -523,7 +532,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           me={me}
           team={team}
           myName={config.name}
-          pendingStrokes={pending.length}
+          pendingStrokes={drawing.strokes.length}
           activeId={activeNote}
           canWrite={!!item?.id && !!meta}
           onSelect={selectNote}
@@ -532,13 +541,16 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           onResolve={(n, r) => void project.add({ kind: r ? "resolve" : "reopen", target: n.id })}
           onEdit={(n, t) => void project.add({ kind: "edit", target: n.id, text: t })}
           onDelete={(n) => void project.add({ kind: "delete", target: n.id })}
-          onClearStrokes={() => setPending([])}
+          onClearStrokes={drawing.clear}
+          onEditDrawing={drawing.open}
+          changing={drawing.note}
+          onSaveDrawing={() => void drawing.save()}
+          onCancelDrawing={() => (drawing.reset(), drawing.setTool(null))}
           extra={(n) => suite.noteExtra(n, item, shot, p, media.still)}
         />
       ) : (
         <div />
       )}
-      {dialog === "keys" && <Shortcuts onClose={() => setDialog(null)} />}
       {dialog === "list" && (
         <ListDialog
           onClose={() => setDialog(null)}

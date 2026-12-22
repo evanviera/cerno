@@ -6,6 +6,7 @@ import type { Shares } from "./useShares";
 import type { ReviewList } from "../lib/state";
 import type { ShareInfo } from "../lib/events";
 import { finishSignIn, normalizeEmail, startSignIn } from "../lib/account.js";
+import { sizeLabel } from "../lib/reviewable.js";
 import { Dialog } from "./Dialog.js";
 
 interface Props {
@@ -89,10 +90,17 @@ export function ShareDialog({ backend, project, shares, config, onConfig, item, 
   const [password, setPassword] = useState("");
   const [downloads, setDownloads] = useState(false);
   const [includeNotes, setIncludeNotes] = useState(false);
-  const [progress, setProgress] = useState<{ p: number; what: string } | null>(null);
-  const [made, setMade] = useState<ShareInfo | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [signIn, setSignIn] = useState(false);
+  const [storage, setStorage] = useState<{ used: number; cap: number } | null>(null);
+  const [size, setSize] = useState<number | null>(null);
+  const { job } = shares;
+  const made = job?.made ?? null;
+  const busy = !!job && !job.made && !job.error;
+  // A finished link is shown once, then the dialog starts afresh.
+  const close = () => {
+    shares.dismiss();
+    onClose();
+  };
 
   useEffect(() => {
     void shares.needsSignIn().then(setSignIn);
@@ -105,17 +113,29 @@ export function ShareDialog({ backend, project, shares, config, onConfig, item, 
     return [item];
   })().filter((v) => project.metas[v.id]);
 
-  const make = async () => {
-    setError(null);
-    try {
-      const info = await shares.create({ title: title.trim() || "Review", items, days, password, downloads, includeNotes }, (p, w) => setProgress({ p, what: w }));
-      setMade(info);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setProgress(null);
-    }
-  };
+  const { sizeOf, storage: askStorage } = shares;
+  const ids = items.map((v) => v.id).join();
+  useEffect(() => {
+    let dead = false;
+    setSize(null);
+    void sizeOf(items).then((n) => !dead && setSize(n));
+    return () => {
+      dead = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sizeOf, ids]);
+  // Again after a link is made or taken down.
+  const links = shares.list.length;
+  useEffect(() => {
+    let dead = false;
+    void askStorage().then((s) => !dead && setStorage(s));
+    return () => {
+      dead = true;
+    };
+  }, [askStorage, links]);
+  const room = storage ? storage.cap - storage.used : Infinity;
+
+  const make = () => shares.make({ title: title.trim() || "Review", items, days, password, downloads, includeNotes });
 
   const copy = async (url: string) => {
     await navigator.clipboard?.writeText(url).catch(() => {});
@@ -123,8 +143,8 @@ export function ShareDialog({ backend, project, shares, config, onConfig, item, 
   };
 
   return (
-    <Dialog title="Share with a client" onClose={onClose} testId="share-dialog">
-      {signIn ? (
+    <Dialog title="Share with a client" onClose={close} testId="share-dialog">
+      {signIn && !job ? (
         <SignIn backend={backend} config={config} onConfig={onConfig} />
       ) : made ? (
         <div className="share-made">
@@ -137,7 +157,7 @@ export function ShareDialog({ backend, project, shares, config, onConfig, item, 
           </div>
           <div className="dialog-actions is-left">
             {onLive && (
-              <button className="btn" onClick={() => (onLive(made), onClose())}>
+              <button className="btn" onClick={() => (onLive(made), close())}>
                 Lead a live review on this link
               </button>
             )}
@@ -146,6 +166,25 @@ export function ShareDialog({ backend, project, shares, config, onConfig, item, 
                 Post to Atrium
               </button>
             )}
+          </div>
+        </div>
+      ) : busy ? (
+        <div className="share-busy" data-testid="share-busy">
+          <p>
+            Making the link for <b>{job.title}</b>
+          </p>
+          <div className="progress">
+            <div style={{ width: `${Math.round(job.p * 100)}%` }} />
+            <span>{job.what}</span>
+          </div>
+          <p className="muted small">You can close this and keep working. The Share button shows how far along it is. Keep Cerno open until it's done.</p>
+          <div className="dialog-actions">
+            <button className="btn" onClick={shares.stop}>
+              Stop
+            </button>
+            <button className="btn is-primary" onClick={close}>
+              Keep working
+            </button>
           </div>
         </div>
       ) : (
@@ -191,26 +230,25 @@ export function ShareDialog({ backend, project, shares, config, onConfig, item, 
             <input type="checkbox" checked={downloads} onChange={(e) => setDownloads(e.target.checked)} /> Let them download the review copy
           </label>
           <p className="muted small">
-            Only the review copies are uploaded ({items.length} {items.length === 1 ? "version" : "versions"}), sealed so the service can't watch them. Originals stay in your folder.
+            Only the review copies are uploaded ({items.length} {items.length === 1 ? "version" : "versions"}{size ? `, ${sizeLabel(size)}` : ""}), sealed so the service can't watch them. Originals stay in your folder.
           </p>
-          {error && <p className="error">{error}</p>}
-          {progress && (
-            <div className="progress">
-              <div style={{ width: `${Math.round(progress.p * 100)}%` }} />
-              <span>{progress.what}</span>
-            </div>
+          {storage && (
+            <p className="muted small" data-testid="share-storage">
+              {size && size > room ? `Your links have ${sizeLabel(Math.max(0, room))} left of ${sizeLabel(storage.cap)}. Take one down to make room for this one.` : `Your links use ${sizeLabel(storage.used)} of ${sizeLabel(storage.cap)}.`}
+            </p>
           )}
+          {job?.error && <p className="error">{job.error}</p>}
           <div className="dialog-actions">
-            <button className="btn" onClick={onClose}>
+            <button className="btn" onClick={close}>
               Cancel
             </button>
-            <button className="btn is-primary" data-testid="make-link" disabled={!!progress || !items.length} onClick={() => void make()}>
+            <button className="btn is-primary" data-testid="make-link" disabled={!items.length || (!!size && size > room)} onClick={make}>
               Make link
             </button>
           </div>
         </div>
       )}
-      {shares.list.length > 0 && !progress && (
+      {shares.list.length > 0 && !busy && (
         <div className="share-list">
           <div className="field-label">Links</div>
           {shares.list.map((s) => (
@@ -221,7 +259,7 @@ export function ShareDialog({ backend, project, shares, config, onConfig, item, 
                 Copy
               </button>
               {onLive && (
-                <button className="link" onClick={() => (onLive(s), onClose())}>
+                <button className="link" onClick={() => (onLive(s), close())}>
                   Live
                 </button>
               )}

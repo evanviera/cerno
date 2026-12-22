@@ -24,8 +24,9 @@ export default defineConfig(({ mode }) => ({
   define: { __APP_VERSION__: JSON.stringify(version), __SELFTEST__: JSON.stringify(process.env.VITE_CERNO_SELFTEST ?? "") },
   clearScreen: false,
   server: { strictPort: true },
+  // public/ only holds the demo project, which no build should carry.
   build:
     mode === "viewer"
-      ? { outDir: "dist-viewer", chunkSizeWarningLimit: 900, rollupOptions: { input: { viewer: resolve(__dirname, "viewer.html") } } }
-      : { outDir: "dist", chunkSizeWarningLimit: 900, rollupOptions: { input: { main: resolve(__dirname, "index.html") } } }
+      ? { copyPublicDir: false, outDir: "dist-viewer", chunkSizeWarningLimit: 900, rollupOptions: { input: { viewer: resolve(__dirname, "viewer.html") } } }
+      : { copyPublicDir: false, outDir: "dist", chunkSizeWarningLimit: 900, rollupOptions: { input: { main: resolve(__dirname, "index.html") } } }
 }));

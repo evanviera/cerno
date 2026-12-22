@@ -7,7 +7,12 @@ import { verifyAttestation, verifyText } from "../src/lib/account.js";
 //   - client links: hold sealed review copies and sealed client notes until the link expires
 // It never sees a key, a frame, a shot name or a note.
 
-export const MAX_SHARE_BYTES = 4 * 1024 ** 3;
+/** One link: a feature-length cut's review copies are about 5 GB. */
+export const MAX_SHARE_BYTES = 20 * 1024 ** 3;
+/** What a team's links may hold together (and what one person's may), unless the deployment says otherwise. */
+export const TEAM_CAP_BYTES = 50 * 1024 ** 3;
+/** An upload nobody finished is deleted after this long without a new part. */
+export const UNFINISHED_MS = 24 * 3_600_000;
 export const MAX_DAYS = 31;
 export const MAX_NOTES = 2000;
 export const MAX_NOTE_BOX = 64 * 1024;
@@ -16,12 +21,16 @@ const MAX_SKEW_MS = 10 * 60_000;
 
 export const ID = /^[A-Za-z0-9_-]{16}$/;
 export const ROOM = /^[0-9a-f]{32}$/;
-export const FILE = /^(manifest|[0-9a-f]{16}\.(review\.mp4|scrub\.mp4|poster\.jpg|still\.jpg))$/;
+export const FILE = /^(manifest|[0-9a-f]{16}\.(review\.mp4|scrub\.mp4|audio\.m4a|poster\.jpg|still\.jpg))$/;
+/** A project's name for itself here: a hash of a key only its folder has (src/lib/share.ts teamOf). */
+export const TEAM = /^[0-9a-f]{32}$/;
 
 export interface ShareRecord {
   id: string;
   owner: string;
   email: string | null;
+  /** The project the link is from, for its storage. Apps before 0.4 don't say. */
+  team?: string;
   token: string;
   expires: number;
   downloads: boolean;
@@ -44,8 +53,12 @@ export interface ShareStore {
   setReady(id: string): Promise<void>;
   /** Keep one part's bytes and record its size. */
   putPart(id: string, name: string, part: number, body: ArrayBuffer): Promise<void>;
-  /** The whole file: its parts one after another. */
-  getFile(id: string, name: string, parts: number): Promise<ReadableStream | ArrayBuffer | null>;
+  /** These stretches of a file's parts, one after another. */
+  getPieces(id: string, name: string, pieces: Piece[]): Promise<ReadableStream | ArrayBuffer | null>;
+  /** Count `size` bytes for this link against each of these (its team, its maker) until it's gone, or say what they already hold. */
+  reserve(rec: ShareRecord, cap: number): Promise<{ ok: boolean; used: number }>;
+  /** Bytes held by the links counted against a team or person. */
+  used(account: string): Promise<number>;
   /** Take the link down: record, files and notes. */
   remove(id: string): Promise<void>;
   /** team: sent with the link's upload token, so by the team's computer that made the link. */
@@ -59,18 +72,56 @@ export interface NoteBox {
   team?: true;
 }
 
+/** `length` bytes from `offset` inside one stored part. */
+export interface Piece {
+  part: number;
+  offset: number;
+  length: number;
+}
+
+/** Which stretches of which parts hold bytes [start, end) of a file. */
+export function piecesOf(sizes: number[], start: number, end: number): Piece[] {
+  const out: Piece[] = [];
+  let at = 0;
+  sizes.forEach((size, part) => {
+    const from = Math.max(start, at);
+    const to = Math.min(end, at + size);
+    if (to > from) out.push({ part, offset: from - at, length: to - from });
+    at += size;
+  });
+  return out;
+}
+
+/** "bytes=0-1023" or "bytes=1024-" as [start, end); null when it's not a range this service answers. */
+export function parseRange(header: string | null, size: number): [number, number] | null {
+  const m = /^bytes=(\d{1,15})-(\d{0,15})$/.exec(header?.trim() ?? "");
+  if (!m) return null;
+  const start = Number(m[1]);
+  const end = m[2] ? Math.min(size, Number(m[2]) + 1) : size;
+  return start < end ? [start, end] : null;
+}
+
+/** Who a link's storage counts against: the project it's from and the person who made it. */
+export function accountsOf(rec: { team?: string; email: string | null }): string[] {
+  return [...(rec.team ? [`team:${rec.team}`] : []), ...(rec.email ? [`mail:${rec.email.toLowerCase()}`] : [])];
+}
+
 export const totalSize = (parts: number[] | undefined) => (parts ?? []).reduce((a, b) => a + b, 0);
 
 export interface ServiceEnv {
   /** The Forme account service's public key. Unset (dev): anyone can make a link. */
   accountsKey?: string;
+  /** Bytes one team's links may hold together. */
+  teamCap?: number;
 }
+
+const gb = (n: number) => `${(n / 1024 ** 3).toFixed(1).replace(/\.0$/, "")} GB`;
 
 const cors = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "access-control-allow-headers": "authorization, content-type",
-  "access-control-expose-headers": "content-length"
+  "access-control-allow-headers": "authorization, content-type, range",
+  "access-control-expose-headers": "content-length, content-range"
 };
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: cors });
@@ -95,15 +146,32 @@ export async function handleApi(req: Request, store: ShareStore, env: ServiceEnv
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   const url = new URL(req.url);
   const parts = url.pathname.split("/").filter(Boolean); // ["api", "shares", id, ...]
-  if (parts[1] === "config") return json({ signIn: !!env.accountsKey });
+  const cap = env.teamCap ?? TEAM_CAP_BYTES;
+  if (parts[1] === "config") return json({ signIn: !!env.accountsKey, maxLink: Math.min(cap, MAX_SHARE_BYTES) });
+
+  // How much a project's links hold, for someone who has its folder.
+  if (parts[1] === "usage" && req.method === "POST") {
+    const b = (await req.json().catch(() => null)) as { team?: string; att?: unknown; device?: string; at?: number; sig?: string } | null;
+    if (!b || typeof b.team !== "string" || !TEAM.test(b.team) || typeof b.device !== "string" || !/^[0-9a-f]{64}$/.test(b.device) || typeof b.at !== "number" || Math.abs(b.at - now) > MAX_SKEW_MS || typeof b.sig !== "string") return fail("Bad request", 400);
+    if (!verifyText(`cerno-usage:${b.team}`, b.at, b.sig, b.device)) return fail("Bad signature", 401);
+    let email: string | null = null;
+    if (env.accountsKey) {
+      if (!verifyAttestation(b.att, env.accountsKey, b.device)) return fail("Sign in first.", 401);
+      email = (b.att as { email: string }).email;
+    }
+    // Whichever is closer to full: the project's links, or this person's across projects.
+    const used = await Promise.all(accountsOf({ team: b.team, email }).map((a) => store.used(a)));
+    return json({ used: Math.max(0, ...used), cap });
+  }
   if (parts[1] !== "shares") return fail("Not found", 404);
 
   // Make a link.
   if (parts.length === 2 && req.method === "POST") {
-    const b = (await req.json().catch(() => null)) as { id?: string; expires?: number; downloads?: boolean; password?: boolean; size?: number; att?: unknown; device?: string; at?: number; sig?: string } | null;
+    const b = (await req.json().catch(() => null)) as { id?: string; expires?: number; downloads?: boolean; password?: boolean; size?: number; team?: string; att?: unknown; device?: string; at?: number; sig?: string } | null;
     if (!b || typeof b.id !== "string" || !ID.test(b.id)) return fail("Bad link id", 400);
     if (typeof b.expires !== "number" || b.expires <= now || b.expires > now + MAX_DAYS * 86_400_000) return fail(`Links can last up to ${MAX_DAYS} days.`, 400);
-    if (typeof b.size !== "number" || b.size <= 0 || b.size > MAX_SHARE_BYTES) return fail("That's too much to share in one link.", 413);
+    if (typeof b.size !== "number" || b.size <= 0 || b.size > MAX_SHARE_BYTES) return fail(`One link can hold up to ${gb(MAX_SHARE_BYTES)}.`, 413);
+    if (b.team !== undefined && (typeof b.team !== "string" || !TEAM.test(b.team))) return fail("Bad request", 400);
     if (typeof b.device !== "string" || !/^[0-9a-f]{64}$/.test(b.device) || typeof b.at !== "number" || Math.abs(b.at - now) > MAX_SKEW_MS || typeof b.sig !== "string") return fail("Bad request", 400);
     if (!verifyText(`cerno-share:${b.id}:${b.expires}:${b.size}`, b.at, b.sig, b.device)) return fail("Bad signature", 401);
     let email: string | null = null;
@@ -111,7 +179,10 @@ export async function handleApi(req: Request, store: ShareStore, env: ServiceEnv
       if (!verifyAttestation(b.att, env.accountsKey, b.device)) return fail("Sign in to make links.", 401);
       email = (b.att as { email: string }).email;
     }
-    const rec: ShareRecord = { id: b.id, owner: b.device, email, token: bytesToHex(randomBytes(32)), expires: b.expires, downloads: !!b.downloads, password: !!b.password, size: b.size, ready: false, createdAt: now, files: {} };
+    const rec: ShareRecord = { id: b.id, owner: b.device, email, team: b.team, token: bytesToHex(randomBytes(32)), expires: b.expires, downloads: !!b.downloads, password: !!b.password, size: b.size, ready: false, createdAt: now, files: {} };
+    if (await store.get(rec.id)) return fail("That link already exists.", 409);
+    const room = await store.reserve(rec, cap);
+    if (!room.ok) return fail(`Your links already hold ${gb(room.used)} of ${gb(cap)}, and this one needs ${gb(rec.size)}. Take down a link you don't need any more, then try again.`, 507);
     if (!(await store.create(rec))) return fail("That link already exists.", 409);
     return json({ token: rec.token });
   }
@@ -160,10 +231,19 @@ export async function handleApi(req: Request, store: ShareStore, env: ServiceEnv
     }
     if (req.method === "GET") {
       if (!rec.ready && !owner) return fail("Not found", 404);
-      const parts = rec.files[name];
-      const body = parts?.length ? await store.getFile(id, name, parts.length) : null;
+      const sizes = rec.files[name] ?? [];
+      const size = totalSize(sizes);
+      if (!size) return fail("Not found", 404);
+      // The viewer reads long review copies a stretch at a time as they play.
+      const asked = req.headers.get("range");
+      const range = parseRange(asked, size);
+      if (asked && !range) return new Response(null, { status: 416, headers: { ...cors, "content-range": `bytes */${size}` } });
+      const [start, end] = range ?? [0, size];
+      const body = await store.getPieces(id, name, piecesOf(sizes, start, end));
       if (!body) return fail("Not found", 404);
-      return new Response(body, { headers: { ...cors, "content-type": "application/octet-stream", "content-length": String(totalSize(parts)), "cache-control": "private, max-age=3600" } });
+      const headers: Record<string, string> = { ...cors, "content-type": "application/octet-stream", "content-length": String(end - start), "accept-ranges": "bytes", "cache-control": "private, max-age=3600" };
+      if (range) headers["content-range"] = `bytes ${start}-${end - 1}/${size}`;
+      return new Response(body, { status: range ? 206 : 200, headers });
     }
   }
 
@@ -209,8 +289,24 @@ export function viewerPage(html: string): Response {
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-robots-tag": "noindex" } });
 }
 
+/** One account's links and their sizes, kept until each link is gone (or a day past its end, whatever happened to it). */
+export type Held = Record<string, { size: number; until: number }>;
+
+export function heldBytes(held: Held, now: number): number {
+  return Object.values(held).reduce((t, h) => t + (h.until > now ? h.size : 0), 0);
+}
+
+/** Add a link if the account has room for it. */
+export function hold(held: Held, id: string, size: number, expires: number, cap: number, now: number): { ok: boolean; used: number; held: Held } {
+  const kept: Held = Object.fromEntries(Object.entries(held).filter(([k, h]) => h.until > now && k !== id));
+  const used = heldBytes(kept, now);
+  if (used + size > cap) return { ok: false, used, held: kept };
+  return { ok: true, used: used + size, held: { ...kept, [id]: { size, until: expires + 86_400_000 } } };
+}
+
 /** Everything in memory: the dev server and tests. */
 export class MemoryStore implements ShareStore {
+  accounts = new Map<string, Held>();
   recs = new Map<string, ShareRecord>();
   blobs = new Map<string, ArrayBuffer>();
   boxes = new Map<string, NoteBox[]>();
@@ -235,22 +331,31 @@ export class MemoryStore implements ShareStore {
     sizes[part] = body.byteLength;
     r.files[name] = sizes;
   }
-  async getFile(id: string, name: string, parts: number) {
-    const bufs: Uint8Array[] = [];
-    for (let i = 0; i < parts; i += 1) {
-      const b = this.blobs.get(`${id}/${name}/${i}`);
-      if (!b) return null;
-      bufs.push(new Uint8Array(b));
-    }
-    const out = new Uint8Array(bufs.reduce((a, b) => a + b.length, 0));
+  async getPieces(id: string, name: string, pieces: Piece[]) {
+    const out = new Uint8Array(pieces.reduce((a, p) => a + p.length, 0));
     let at = 0;
-    for (const b of bufs) {
-      out.set(b, at);
-      at += b.length;
+    for (const p of pieces) {
+      const b = this.blobs.get(`${id}/${name}/${p.part}`);
+      if (!b) return null;
+      out.set(new Uint8Array(b, p.offset, p.length), at);
+      at += p.length;
     }
     return out.buffer;
   }
+  async reserve(rec: ShareRecord, cap: number) {
+    const now = Date.now();
+    const next = accountsOf(rec).map((a) => ({ a, ...hold(this.accounts.get(a) ?? {}, rec.id, rec.size, rec.expires, cap, now) }));
+    const full = next.find((n) => !n.ok);
+    if (full) return { ok: false, used: full.used };
+    for (const n of next) this.accounts.set(n.a, n.held);
+    return { ok: true, used: Math.max(0, ...next.map((n) => n.used)) };
+  }
+  async used(account: string) {
+    return heldBytes(this.accounts.get(account) ?? {}, Date.now());
+  }
   async remove(id: string) {
+    const rec = this.recs.get(id);
+    for (const a of rec ? accountsOf(rec) : []) delete this.accounts.get(a)?.[id];
     this.recs.delete(id);
     this.boxes.delete(id);
     for (const k of [...this.blobs.keys()]) if (k.startsWith(`${id}/`)) this.blobs.delete(k);

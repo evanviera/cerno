@@ -1,8 +1,10 @@
 import type { Command } from "../lib/keymap";
 import type { Player } from "../player/player";
+import type { Drawing } from "./useDrawing";
+import { isPen, type Tool } from "./DrawLayer.js";
 
-// The keyboard's playback commands, shared by the desktop app and the client
-// viewer. Returns false for commands that aren't about playback.
+// The keyboard's playback and drawing commands, shared by the desktop app and
+// the client viewer. Each returns false for commands that aren't its own.
 
 export function runPlayback(c: Command, p: Player | null, frame: number, jRate: { current: number }): boolean {
   switch (c) {
@@ -57,4 +59,21 @@ export function runPlayback(c: Command, p: Player | null, frame: number, jRate: 
       return true;
   }
   return false;
+}
+
+const TOOLS: Partial<Record<Command, Exclude<Tool, null>>> = { eraser: "eraser", moveTool: "move", arrowTool: "arrow", boxTool: "rect", circleTool: "ellipse", textTool: "text", laser: "pointer" };
+
+export function runDrawing(c: Command, d: Drawing, p: Player | null): boolean {
+  if (c === "undoStroke") d.undo();
+  else if (c === "redoStroke") d.redo();
+  else if (c === "leave") return d.back();
+  else if (c === "draw") {
+    d.setTool((t) => (isPen(t) ? null : "pen"));
+    p?.pause();
+  } else if (TOOLS[c]) {
+    const tool = TOOLS[c];
+    d.setTool((t) => (t === tool ? null : tool));
+    p?.pause();
+  } else return false;
+  return true;
 }

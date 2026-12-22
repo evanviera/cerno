@@ -8,7 +8,8 @@ Tick items as they land. Design and reasons: `docs/plan.md`.
 - [x] Exact frame stepping, J/K/L shuttle, loop range, 23.976 and 24 fps, WebAudio with the frame clock
 - [x] Scrub proxy shown while dragging, full frame a moment later
 - [x] Exact-frame test: every frame of a frame-numbered chart checked by pixel (Playwright)
-- [ ] On real hardware: ProRes 4444 and high-bitrate H.264 proxies made on the Mac Studio and a Windows PC (encode speed), played in WKWebView and WebView2 (smoothness at 1080p, color match, audio sync)
+- [x] On real hardware: 1080p and UHD ProRes 4444 and high-bitrate H.264 (`scripts/make-hardware-media.mjs`, `src/selftest/hardware.ts`). Mac Studio: a 12 s clip is prepared in 3 to 6 s, color within 5 of 255 in the app; no skipped frames and sound within about 20 ms of the picture in headless WebKit (the screen was locked). Windows (GitHub's machine, no graphics card, in the app): 4 to 16 s a clip, color within 13, no skipped frames, sound within 20 ms
+- [ ] The same on a Windows workstation with a graphics card (NVENC, Quick Sync, AMF): Actions > Windows check covers everything else
 
 ## 0.1 Review on your own folder
 
@@ -19,10 +20,10 @@ Tick items as they land. Design and reasons: `docs/plan.md`.
 - [x] Player, drawing (pen, arrow, line, rectangle, ellipse, text), frame-pinned notes, replies, edit, delete, resolve
 - [x] Signed per-device note files, folder watching, AGENTS.md
 - [x] Themes and Quiet mode, every key in one keymap, Keyboard Shortcuts sheet
-- [ ] Rebinding keys from the Keyboard Shortcuts sheet
-- [ ] Drawing hold (for N frames, or until the next drawing) and faint ghosts of nearby drawings
-- [ ] Eraser and move tools (today: undo a stroke, clear strokes)
-- [ ] Full-file hash in the background to confirm content ids
+- [x] Rebinding keys from the Keyboard Shortcuts sheet
+- [x] Drawing hold (for N frames, or until the next drawing) and faint ghosts of nearby drawings
+- [x] Eraser and move tools, undo and redo, changing the drawing on a saved note
+- [x] Full-file hash in the background to confirm content ids
 - [x] First release (0.1.0) through the app kit
 
 ## 0.2 Compare and approve
@@ -39,7 +40,7 @@ Tick items as they land. Design and reasons: `docs/plan.md`.
 - [x] Live rooms on the review service, sealed messages, nothing kept
 - [x] Driver and followers, clock sync (best of five pings), nudge up to 3% or jump
 - [x] Laser pointer, live strokes, ask for and hand over control
-- [ ] "3 of 4 ready" check, and fetching the session's review copies first
+- [x] "3 of 4 ready" check, and fetching the session's review copies first
 
 ## 0.4 Client links
 
@@ -49,7 +50,7 @@ Tick items as they land. Design and reasons: `docs/plan.md`.
 - [x] Client notes pulled into `notes/client-<share>.jsonl`; team replies pushed back to the link
 - [x] Live sessions with a client
 - [x] Deploy the service (R2 bucket, `wrangler deploy` from the Studio, review.forme.md)
-- [ ] A per-team storage cap
+- [x] A per-team storage cap: 50 GB for a project's links together, and for one person's; the Share dialog shows what's used and what a new link needs
 
 ## 0.5 Suite links
 
@@ -57,9 +58,9 @@ Tick items as they land. Design and reasons: `docs/plan.md`.
 - [x] Send a frame to a Locus board (a PNG in `From Cerno/`)
 - [x] Leave a note for Atrium (post a frame, an approval, a link or client notes to a channel)
 - [x] Leave a note for Limn (a card from a note, with the frame as its image)
-- [ ] Atrium: handle `from: "cerno"` notes and preview `cerno://` links (atrium repo)
-- [ ] Limn: a note inbox that makes cards from Cerno's notes (limn repo)
-- [ ] forme.md: `/open/cerno/...` web links that open the app
+- [x] Atrium: handle `from: "cerno"` notes and preview `cerno://` links (atrium repo, 0.6)
+- [x] Limn: a note inbox that makes cards from Cerno's notes, on the board you pick (limn repo, 1.2)
+- [x] forme.md: `/open/cerno/...` web links that open the app; Copy link to this frame; a link to a folder that isn't here says so
 
 ## 0.1.1 Real folders, real lengths
 
@@ -72,7 +73,7 @@ What the first try on the Mac Studio found, with a folder of feature cuts on Goo
 - [x] Online only: teammates' notes and copies found, Download and prepare, Try again after a failure, wait for files that are still changing
 - [x] Client links seal and upload a part at a time and open as they download
 - [x] Player: a frame the decoder never hands back can't stall the queue; a new item shows as loading at once (keys never step the last one); end-to-end tests pass in WebKit and in Chromium on a Mac
-- [ ] Client links for feature-length cuts: the service serves a file by part (or byte range) and accepts audio.m4a, the viewer reads a GOP at a time and streams sound (then drop the 2 GB per-file cap)
+- [x] Client links for feature-length cuts: the service serves a file by byte range and accepts audio.m4a; the browser reads a few megabytes around the playhead and streams the sound (Media Source); links are made in the background, up to 20 GB each. On an 8 Mbit/s line a long cut shows its first frame in about 2 s
 
 ## 0.1.2 Smooth scrubbing
 

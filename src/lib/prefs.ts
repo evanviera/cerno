@@ -13,10 +13,12 @@ export const THEMES: { id: Theme; name: string }[] = [
 export interface Prefs {
   theme: Theme;
   quiet: boolean;
-  /** How long a drawing stays on screen after its frame, in frames. */
+  /** How long a drawing stays on screen after its frame, in frames; HOLD_NEXT (-1): until the next drawing. */
   hold: number;
   /** Show faint drawings from nearby frames while drawing. */
   ghost: boolean;
+  /** How many drawings on each side show as ghosts. */
+  ghostCount: number;
   /** Show notes from earlier versions faded on the newest one. */
   carryNotes: boolean;
   notesWidth: number;
@@ -49,6 +51,7 @@ const DEFAULTS: Prefs = {
   quiet: false,
   hold: 0,
   ghost: true,
+  ghostCount: 1,
   carryNotes: true,
   notesWidth: 320,
   listWidth: 248,

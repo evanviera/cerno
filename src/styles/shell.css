@@ -576,6 +576,10 @@ body.is-resizing * {
   border-bottom: 1px solid var(--ui-border-soft);
 }
 
+.live-ready {
+  color: var(--ui-text-muted);
+}
+
 .live-dot {
   display: inline-block;
   width: var(--ui-size-dot);

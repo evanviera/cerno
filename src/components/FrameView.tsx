@@ -34,9 +34,11 @@ interface Props {
   zoom?: Zoom;
   children?: (rect: Rect) => ReactNode;
   onRect?: (rect: Rect) => void;
+  /** Shown while the picture is on its way (a cloud drive bringing the copy down). */
+  poster?: string | null;
 }
 
-export function FrameView({ media, className, clip, opacity, blend, pad = 0, zoom = FIT, children, onRect }: Props) {
+export function FrameView({ media, className, clip, opacity, blend, pad = 0, zoom = FIT, children, onRect, poster }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -110,7 +112,12 @@ export function FrameView({ media, className, clip, opacity, blend, pad = 0, zoo
         />
         {children && rect.w > 1 && children(rect)}
       </div>
-      {media.loading && <div className="frame-wait">Loading…</div>}
+      {media.loading && (
+        <div className={`frame-wait ${poster ? "has-poster" : ""}`} style={{ padding: pad }}>
+          {poster && <img src={poster} alt="" draggable={false} data-testid="frame-poster" />}
+          <span>Loading…</span>
+        </div>
+      )}
       {media.error && <div className="frame-wait">{media.error}</div>}
     </div>
   );

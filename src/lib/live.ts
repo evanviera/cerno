@@ -7,16 +7,60 @@ import { liveKeyBytes, liveRoom, openText, sealText } from "./seal.js";
 // room (a hash of the project's or link's key) and keeps nothing.
 
 export type LiveMsg =
-  | { t: "here"; peer: string; name: string; color: string; app: "desktop" | "web"; session: string | null; driving: boolean; media?: string | null }
+  | { t: "here"; peer: string; name: string; color: string; app: "desktop" | "web"; session: string | null; driving: boolean; media?: string | null; items?: string[]; ready?: Ready }
   | { t: "bye"; peer: string }
   | { t: "state"; peer: string; session: string; shot?: string; media: string; frame: number; playing: boolean; rate: number; at: number }
   | { t: "ping"; peer: string; to: string; id: number; t0: number }
   | { t: "pong"; peer: string; to: string; id: number; t0: number; t1: number }
   | { t: "pointer"; peer: string; media: string; x: number | null; y: number | null }
   | { t: "stroke"; peer: string; media: string; stroke: Stroke | null }
+  /** The drawing in progress: strokes finished but not saved yet, from number `from` on (a long one goes in several messages). */
+  | { t: "sheet"; peer: string; media: string; from: number; strokes: Stroke[] }
   | { t: "ask"; peer: string }
   | { t: "give"; peer: string; to: string; session: string }
   | { t: "end"; peer: string; session: string };
+
+/** How much of the session someone can play now: items whose copies they have, of all of them, and how far along the rest are (0 to 1). */
+export interface Ready {
+  have: number;
+  of: number;
+  pct: number;
+}
+
+/** At most this many items are named in a session, so the message stays small. */
+export const MAX_ITEMS = 300;
+
+/** What a session is about: the leader's review list, or what they have open. */
+export function sessionItems(list: string[] | null | undefined, media: string | null): string[] {
+  const all = list?.length ? list : media ? [media] : [];
+  return [...new Set(all)].filter(Boolean).slice(0, MAX_ITEMS);
+}
+
+/** "3 of 4 ready": the people in the session whose copies are all here. Someone on an older Cerno doesn't say, and isn't counted. */
+export function readyCount(people: { name: string; ready?: Ready }[]): { ready: number; of: number; waiting: string[] } {
+  const known = people.filter((p) => p.ready);
+  const waiting = known.filter((p) => p.ready!.have < p.ready!.of).map((p) => p.name);
+  return { ready: known.length - waiting.length, of: known.length, waiting };
+}
+
+/** Strokes in messages small enough for the service to pass on (a stroke too big to send alone is left out). */
+export function sheetParts(strokes: Stroke[], limit = 16_000): { from: number; strokes: Stroke[] }[] {
+  const out: { from: number; strokes: Stroke[] }[] = [{ from: 0, strokes: [] }];
+  let size = 0;
+  let at = 0;
+  for (const s of strokes) {
+    const n = JSON.stringify(s).length;
+    if (n > limit) continue;
+    if (size + n > limit) {
+      out.push({ from: at, strokes: [] });
+      size = 0;
+    }
+    out[out.length - 1].strokes.push(s);
+    size += n;
+    at += 1;
+  }
+  return out;
+}
 
 export interface Peer {
   peer: string;
@@ -26,6 +70,9 @@ export interface Peer {
   session: string | null;
   driving: boolean;
   media?: string | null;
+  /** From the leader: what the session is about (media ids). */
+  items?: string[];
+  ready?: Ready;
   seen: number;
 }
 

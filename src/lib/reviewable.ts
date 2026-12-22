@@ -1,4 +1,4 @@
-import type { LeftOut, MediaCheck, MediaItem, MediaMeta, ProxyProgress, Shot } from "../types";
+import type { LeftOut, MediaCheck, MediaItem, MediaMeta, ProxyProgress, QueuedJob, Shot } from "../types";
 
 // Only files that can be reviewed are listed. A movie is checked for a
 // picture before it shows up (sound-only MXF tracks and .mov stems, and files
@@ -45,6 +45,30 @@ export function runningTimes(metas: Record<string, MediaMeta>, checks: Record<st
 /** A local movie with no review copy yet, and no verdict: it needs checking before it's listed. */
 export function needsCheck(v: MediaItem, metas: Record<string, MediaMeta>, checks: Record<string, MediaCheck>): boolean {
   return v.kind === "video" && v.local && !!v.id && !metas[v.id] && !checks[v.id];
+}
+
+/** Sync apps round dates to the second. */
+const SAME_DATE_MS = 2000;
+
+/**
+ * Whether an item is the very file its review copies were made from. An id
+ * covers a file's size and its two ends, so another file with the same id (a
+ * sequence with one frame rendered again, a copy) needs reading through to be
+ * sure (src-tauri/src/hash.rs, which decides the same way). Copies made before
+ * 0.4 don't say the file's date: then one no newer than they are.
+ */
+export function isSource(d: { paths: string[]; size: number; mtime: number }, meta: MediaMeta): boolean {
+  const s = meta.source;
+  if (s.path !== d.paths[0] || s.size !== d.size) return false;
+  return s.mtime !== undefined ? Math.abs(s.mtime - d.mtime) < SAME_DATE_MS : d.mtime <= meta.madeAt;
+}
+
+/** Work on copies that already play: adding a scrub copy or a waveform, or putting their color right. */
+export type Upgrade = "scrub" | "wave" | "color";
+
+/** What's in line that someone is waiting for: not upgrades. */
+export function newCopies(queue: QueuedJob[]): QueuedJob[] {
+  return queue.filter((j) => !["scrub", "wave", "color"].includes(j.kind));
 }
 
 export interface Split {
@@ -99,6 +123,12 @@ export class Eta {
   forget(id: string): void {
     this.first.delete(id);
   }
+}
+
+/** "5.4 GB", "820 MB". */
+export function sizeLabel(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1).replace(/\.0$/, "")} GB`;
+  return `${bytes > 0 ? Math.max(1, Math.round(bytes / 1024 ** 2)) : 0} MB`;
 }
 
 /** "about 3 min left", "under a minute left", "1 h 20 min left". */

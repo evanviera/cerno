@@ -1,0 +1,28 @@
+{
+  "productName": "Cerno Test",
+  "identifier": "com.evanviera.cerno.test",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Cerno Test",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 960,
+        "minHeight": 600,
+        "dragDropEnabled": false,
+        "backgroundThrottling": "disabled"
+      }
+    ]
+  },
+  "bundle": {
+    "createUpdaterArtifacts": false
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["cerno-test"]
+      }
+    }
+  }
+}

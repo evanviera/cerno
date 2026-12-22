@@ -85,6 +85,8 @@ export const CHUNK = 1024 * 1024;
 const MAGIC = [0x43, 0x52, 0x4e, 0x31];
 const HEADER = 4 + 8 + 4 + 8;
 const TAG = 16;
+/** A full chunk once sealed. */
+export const SEALED_CHUNK = CHUNK + TAG;
 
 function nonceFor(base: Uint8Array, index: number): Uint8Array<ArrayBuffer> {
   const n = new Uint8Array(12);
@@ -138,6 +140,41 @@ export async function openFile(sealed: Uint8Array, key: Uint8Array, name: string
     at += len;
   }
   return out;
+}
+
+/** How a sealed file is laid out, from its first bytes. */
+export interface SealedLayout {
+  /** Plain bytes in each chunk (the last has fewer). */
+  chunk: number;
+  chunks: number;
+  /** The plain file's length, and the sealed file's. */
+  total: number;
+  sealed: number;
+  base: Uint8Array;
+}
+
+export const SEAL_HEADER = HEADER;
+
+export function sealedLayout(head: Uint8Array): SealedLayout {
+  if (head.length < HEADER || MAGIC.some((b, i) => head[i] !== b)) throw new Error("Not a sealed file");
+  const dv = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  const chunk = dv.getUint32(12);
+  const total = Number(dv.getBigUint64(16));
+  if (chunk < 1) throw new Error("This file is incomplete.");
+  const chunks = Math.max(1, Math.ceil(total / chunk));
+  return { chunk, chunks, total, sealed: HEADER + total + chunks * TAG, base: head.slice(4, 12) };
+}
+
+/** Where chunk `i` starts in the sealed file (chunk `chunks` is the file's end). */
+export function chunkAt(l: SealedLayout, i: number): number {
+  return i >= l.chunks ? l.sealed : HEADER + i * (l.chunk + TAG);
+}
+
+/** Opens single chunks of a sealed file. Each is checked against the file's name and its own place, like the whole file is. */
+export async function chunkOpener(key: Uint8Array, name: string, l: SealedLayout): Promise<(i: number, sealed: Uint8Array) => Promise<Uint8Array>> {
+  const k = await aesKey(key, "decrypt");
+  return async (i, sealed) =>
+    new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonceFor(l.base, i), additionalData: aad(name, i, i === l.chunks - 1) }, k, sealed as Uint8Array<ArrayBuffer>));
 }
 
 /** Bytes that arrive in pieces, taken out in exact lengths. */

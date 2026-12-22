@@ -113,6 +113,37 @@
   pointer-events: none;
 }
 
+/* The poster only shows if the picture takes a moment, so a quick load doesn't flash another frame. */
+.frame-wait.has-poster {
+  opacity: 0;
+  animation: frame-wait-in 0.2s ease 0.35s forwards;
+}
+
+.frame-wait > * {
+  grid-area: 1 / 1;
+}
+
+.frame-wait img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.frame-wait.has-poster span {
+  z-index: 1;
+  padding: var(--ui-space-2) var(--ui-space-4);
+  color: var(--ui-text);
+  background: var(--ui-surface-2);
+  border-radius: var(--ui-radius-sm);
+}
+
+@keyframes frame-wait-in {
+  to {
+    opacity: 1;
+  }
+}
+
 .draw-layer {
   position: absolute;
 }
@@ -129,6 +160,26 @@
 
 .draw-layer.is-pointing svg {
   cursor: none;
+}
+
+.draw-layer.is-erasing svg {
+  cursor: cell;
+}
+
+.draw-layer.is-moving svg {
+  cursor: default;
+}
+
+.draw-layer.is-moving.is-over svg {
+  cursor: move;
+}
+
+/* The stroke picked with the move tool. */
+.stroke-box {
+  fill: none;
+  stroke: var(--ui-accent);
+  stroke-width: 1;
+  pointer-events: none;
 }
 
 .draw-text {
@@ -439,19 +490,26 @@ button.timeline-read:hover {
 }
 
 .transport {
-  display: flex;
-  gap: var(--ui-space-6);
-  align-items: center;
-  height: 44px;
-  padding: 0 var(--ui-space-5);
+  position: relative;
+  z-index: 6;
+  container-type: inline-size;
   background: var(--ui-surface-1);
   border-top: 1px solid var(--ui-border-soft);
+}
+
+.transport-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--ui-space-6);
+  align-items: center;
+  padding: 0 var(--ui-space-5);
 }
 
 .transport-group {
   display: flex;
   gap: var(--ui-space-1);
   align-items: center;
+  height: 44px;
 }
 
 .transport-group.is-right {
@@ -471,6 +529,48 @@ button.timeline-read:hover {
 .tools {
   padding-left: var(--ui-space-5);
   border-left: 1px solid var(--ui-border-soft);
+}
+
+/* Color and thickness: in the row when it's wide enough, behind one button when it isn't. */
+.ink,
+.widths {
+  display: flex;
+  align-items: center;
+}
+
+.menu .ink {
+  padding: var(--ui-space-2);
+}
+
+.ink-menu {
+  display: none;
+}
+
+.ink-menu > .btn {
+  height: 28px;
+  padding: 0 var(--ui-space-3);
+  background: none;
+  border-color: transparent;
+}
+
+@container (max-width: 1010px) {
+  .transport-group > .ink {
+    display: none;
+  }
+
+  .ink-menu {
+    display: block;
+  }
+}
+
+/* Narrower still: the drawing tools go on a row of their own. */
+@container (max-width: 760px) {
+  .transport-group.tools {
+    order: 1;
+    width: 100%;
+    padding-left: 0;
+    border-left: 0;
+  }
 }
 
 .swatches {
@@ -542,6 +642,22 @@ button.timeline-read:hover {
   border: 1px solid var(--ui-border-soft);
   border-radius: var(--ui-radius-sm);
   cursor: pointer;
+}
+
+/* Only when it lasts: a short wait looks like nothing at all. */
+.stage-waiting {
+  position: absolute;
+  bottom: var(--ui-space-5);
+  left: var(--ui-space-5);
+  z-index: 4;
+  padding: var(--ui-space-2) var(--ui-space-4);
+  color: var(--ui-text);
+  font-size: var(--ui-text-xs);
+  background: var(--ui-surface-raised);
+  border: 1px solid var(--ui-border-soft);
+  border-radius: var(--ui-radius-sm);
+  opacity: 0;
+  animation: frame-wait-in 0.2s ease 0.35s forwards;
 }
 
 .zoom-chip:hover {

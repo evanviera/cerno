@@ -1,7 +1,8 @@
 //! Content ids: the same for everyone with the file, whatever it's called or
 //! wherever it is. 16 hex of xxh3 over the size, the first MiB and the last
 //! MiB (a sequence: over the frame count and its first and last frames). Reads
-//! at most 2 MiB per file, and never an online-only file.
+//! at most 2 MiB per file, and never an online-only file. Files that differ
+//! only in the middle share one until their full hashes say so (hash.rs).
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -53,8 +54,14 @@ pub fn media_id(root: &Path, paths: &[String]) -> String {
 /// `media/<id>/meta.json`. A file that's online only here can't be read for its
 /// id, but a teammate who has it may already have made its review copies.
 pub fn copies_index(root: &Path) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    let Ok(dirs) = std::fs::read_dir(root.join(crate::store::DATA).join("media")) else { return out };
+    let mut out: HashMap<String, (String, u64)> = HashMap::new();
+    // A file exported again over itself has two sets of copies with one path and size: the later ones are its own now.
+    let mut put = |key: String, id: &str, made: u64| {
+        if !matches!(out.get(&key), Some((_, m)) if *m >= made) {
+            out.insert(key, (id.to_string(), made));
+        }
+    };
+    let Ok(dirs) = std::fs::read_dir(root.join(crate::store::DATA).join("media")) else { return HashMap::new() };
     for d in dirs.flatten() {
         let id = d.file_name().to_string_lossy().into_owned();
         if !crate::store::is_hex(&id, 16) {
@@ -66,14 +73,15 @@ pub fn copies_index(root: &Path) -> HashMap<String, String> {
             continue;
         }
         let size = v["source"]["size"].as_u64().unwrap_or(0);
+        let made = v["madeAt"].as_u64().unwrap_or(0);
         if let Some(path) = v["source"]["path"].as_str() {
-            out.insert(format!("{size}|{path}"), id.clone());
+            put(format!("{size}|{path}"), &id, made);
         }
         if let Some(name) = v["source"]["name"].as_str() {
-            out.entry(format!("{size}|*/{name}")).or_insert(id);
+            put(format!("{size}|*/{name}"), &id, made);
         }
     }
-    out
+    out.into_iter().map(|(k, (id, _))| (k, id)).collect()
 }
 
 /// The id of copies made from a file at `path` with `size` bytes, if any: by

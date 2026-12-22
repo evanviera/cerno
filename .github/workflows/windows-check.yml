@@ -1,0 +1,101 @@
+name: Windows check
+
+# Cerno on a real Windows: the ffmpeg that ships (Media Foundation), the Rust
+# tests, and the app itself in WebView2 measuring playback, color and sound
+# (src/selftest/hardware.ts). GitHub's machine has no graphics card, so speed
+# there is a floor, not what a workstation does. Run it from the Actions tab;
+# the results are at the end of each job's log.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: ${{ matrix.part }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [rust, app]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Windows Server leaves out what every desktop Windows has.
+      - name: Media Foundation
+        shell: pwsh
+        run: Install-WindowsFeature Server-Media-Foundation | Format-List Success, RestartNeeded
+
+      - run: npm ci
+      - name: ffmpeg, as shipped
+        run: |
+          node scripts/fetch-ffmpeg.mjs
+          mkdir -p "$RUNNER_TEMP/ff"
+          for n in ffmpeg ffprobe; do cp src-tauri/binaries/$n-*.exe "$RUNNER_TEMP/ff/$n.exe"; done
+
+      - name: Test files
+        run: node scripts/make-hardware-media.mjs "$RUNNER_TEMP/hw" "$RUNNER_TEMP/ff/ffmpeg.exe"
+
+      - name: Rust tests
+        if: matrix.part == 'rust'
+        working-directory: src-tauri
+        run: PATH="$RUNNER_TEMP/ff:$PATH" cargo test --release
+
+      - name: Review copies, timed
+        if: matrix.part == 'rust' && !cancelled()
+        working-directory: src-tauri
+        run: PATH="$RUNNER_TEMP/ff:$PATH" CERNO_REAL_DIR="$(cygpath -w "$RUNNER_TEMP/hw")" cargo test --release real_folder -- --ignored --nocapture
+
+      - name: What each file says its color is
+        if: matrix.part == 'rust' && !cancelled()
+        run: |
+          for f in "$RUNNER_TEMP"/hw/*.mov "$RUNNER_TEMP"/hw/cerno-data/media/*/*.mp4; do
+            echo "$f $("$RUNNER_TEMP/ff/ffprobe.exe" -v error -select_streams v:0 -read_intervals '%+#1' -show_entries stream=width,color_space:frame=color_space -of csv=p=0 "$f" | tr -d '\r' | tr '\n' ' ')"
+          done
+
+      - name: The app
+        if: matrix.part == 'app'
+        run: npx tauri build --no-bundle --config src-tauri/tauri.selftest.conf.json
+        env:
+          VITE_CERNO_SELFTEST: hardware-windows
+
+      - name: Playback, color and sound in the app
+        if: matrix.part == 'app'
+        shell: pwsh
+        run: |
+          $dir = "$env:APPDATA\com.evanviera.cerno.test"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $config = @{ name = "Test"; recent = @(@{ path = "$env:RUNNER_TEMP\hw"; name = "hw" }) } | ConvertTo-Json -Depth 5
+          [IO.File]::WriteAllText("$dir\config.json", $config)
+          $app = Start-Process src-tauri\target\release\cerno.exe -PassThru
+          $results = "$env:APPDATA\Forme\files\cerno-bench-hardware-windows-*.json"
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $results); $i++) {
+            Start-Sleep 10
+            if ($i -eq 5 -or $i -eq 59) {
+              # What's on screen, small enough for the log, in case nothing comes.
+              Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $full = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+              [System.Drawing.Graphics]::FromImage($full).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              $small = New-Object System.Drawing.Bitmap $full, 800, ([int](800 * $b.Height / $b.Width))
+              $ms = New-Object System.IO.MemoryStream
+              $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+              "SCREEN " + [Convert]::ToBase64String($ms.ToArray())
+              "running: $(-not $app.HasExited) $($app.ExitCode)"
+              Get-ChildItem $dir, "$env:APPDATA\Forme", "$env:RUNNER_TEMP\hw" -ErrorAction SilentlyContinue | ForEach-Object FullName
+            }
+          }
+          Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
+          Get-Content $results

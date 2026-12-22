@@ -1,10 +1,13 @@
+import type { CopyState } from "../ipc";
 import type { FileEntry, MediaCheck, ProxyProgress, QueuedJob } from "../types";
 
 // For the browser build's tests and screenshots: with localStorage
 // "cerno:mock:scenario" = "pending" (or ?scenario=pending), the demo folder
 // also holds movies with no review copy yet, a sound-only file and a broken
 // one, and a pretend maker works through the line. "versions" adds files whose
-// names make versions hard to tell.
+// names make versions hard to tell; "lookalike" a new version that differs from
+// the last one only in the middle. "cloud" keeps the demo's review copies online
+// only until a live session fetches them. "long" adds a six-minute cut.
 
 const EXTRA: { file: FileEntry; id: string; verdict: MediaCheck["verdict"]; reason?: string }[] = [
   { file: { path: "sh040/sh040_comp_v001.mov", size: 900_000_000, mtime: 1797340000000, local: true }, id: "aa00000000000001", verdict: "ok" },
@@ -32,12 +35,29 @@ export function scenario(): string | null {
   return new URLSearchParams(window.location.search).get("scenario") ?? localStorage.getItem("cerno:mock:scenario");
 }
 
+// "lookalike": a v003 with the same size and ends as v002, so it has v002's id until it's read through.
+const LOOKALIKE = { path: "sh020/sh020_light_v003.mov", like: "sh020/sh020_light_v002.mov", id: "cc00000000000001" };
+let toldApart = false;
+
+/** True once the look-alike has been found out, if it's among these. */
+export function tellApart(paths: string[]): boolean {
+  if (scenario() !== "lookalike" || !paths.includes(LOOKALIKE.path)) return false;
+  toldApart = true;
+  return true;
+}
+
+const LONG = { path: "qa/long_cut_v001.mov", id: "dd00000000000001" };
+
 export function extraFiles(): FileEntry[] {
+  if (scenario() === "long") return [{ path: LONG.path, size: 900_000_000, mtime: 1797340000000, local: true }];
+  if (scenario() === "lookalike") return [{ path: LOOKALIKE.path, size: 50_000_000, mtime: 1797340000000, local: true }];
   if (scenario() === "versions") return MESSY.map((m, i) => ({ path: m.path, size: 50_000_000 + parseInt(m.id.slice(-2) || "99", 16), mtime: 1797340000000 + i, local: m.local ?? true }));
   return scenario() === "pending" ? EXTRA.map((e) => e.file) : [];
 }
 
-export function extraIds(): Record<string, string> {
+export function extraIds(ids: Record<string, string>): Record<string, string> {
+  if (scenario() === "long") return { [LONG.path]: LONG.id };
+  if (scenario() === "lookalike") return { [LOOKALIKE.path]: toldApart ? LOOKALIKE.id : ids[LOOKALIKE.like] };
   if (scenario() === "versions") return Object.fromEntries(MESSY.map((m) => [m.path, m.id]));
   return scenario() === "pending" ? Object.fromEntries(EXTRA.map((e) => [e.file.path, e.id])) : {};
 }
@@ -47,6 +67,26 @@ export function mockChecks(items: { id: string; path: string }[]): MediaCheck[] 
     const e = EXTRA.find((x) => x.id === id);
     return { id, verdict: e?.verdict ?? "ok", reason: e?.reason, seconds: MESSY.find((m) => m.id === id)?.seconds };
   });
+}
+
+/** Where the demo's review copies are: here, or in the cloud until they're fetched ("cloud"). */
+export function mockCloud(emit: (event: string, payload: unknown) => void) {
+  const here = new Set<string>();
+  let turn = 0;
+  return {
+    where: (ids: string[]): CopyState[] => ids.map((id) => (/^(aa|bb|cc)/.test(id) ? "none" : scenario() === "cloud" && !here.has(id) ? "cloud" : "here")),
+    async fetch(id: string): Promise<boolean> {
+      const mine = ++turn;
+      for (let i = 1; i <= 10; i += 1) {
+        await new Promise((r) => setTimeout(r, 300));
+        if (turn !== mine) return false;
+        emit("copies", { path: id, pct: i / 10 });
+      }
+      here.add(id);
+      return true;
+    },
+    stop: () => void (turn += 1)
+  };
 }
 
 /** A pretend maker: works on the first job in line, slowly, and never finishes (there's no real file). */

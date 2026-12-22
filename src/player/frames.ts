@@ -20,6 +20,17 @@ interface Gop {
   frames: number[];
 }
 
+/**
+ * Every copy Cerno makes is Rec. 709, limited range. Said here too, because
+ * copies made on Windows before 0.4 don't say so themselves, and a small
+ * picture that doesn't is taken for Rec. 601.
+ */
+const COPY_COLOR = { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false } as const;
+
+function configOf(track: VideoTrack): VideoDecoderConfig {
+  return { codec: track.codec, codedWidth: track.width, codedHeight: track.height, description: track.description, colorSpace: COPY_COLOR };
+}
+
 export class FrameSource {
   readonly count: number;
   readonly width: number;
@@ -61,7 +72,7 @@ export class FrameSource {
   static async supported(track: VideoTrack): Promise<boolean> {
     if (typeof VideoDecoder === "undefined") return false;
     try {
-      const r = await VideoDecoder.isConfigSupported({ codec: track.codec, codedWidth: track.width, codedHeight: track.height, description: track.description });
+      const r = await VideoDecoder.isConfigSupported(configOf(track));
       return !!r.supported;
     } catch {
       return false;
@@ -86,7 +97,7 @@ export class FrameSource {
         this.decoder = null;
       }
     });
-    dec.configure({ codec: this.track.codec, codedWidth: this.track.width, codedHeight: this.track.height, description: this.track.description, optimizeForLatency: true });
+    dec.configure({ ...configOf(this.track), optimizeForLatency: true });
     return dec;
   }
 

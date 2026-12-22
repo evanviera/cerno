@@ -4,10 +4,12 @@ import { getBackend } from "./ipc.js";
 import type { AppConfig } from "./types";
 import { applyLook, loadPrefs, savePrefs, type Prefs } from "./lib/prefs.js";
 import { folderName, parseProject, paths } from "./lib/folder.js";
-import { parseCernoLink } from "./lib/pairing.js";
+import { parseCernoLink, projectPaths } from "./lib/pairing.js";
 import { ProjectScreen } from "./components/ProjectScreen.js";
 import { FirstRun } from "./components/FirstRun.js";
 import { Settings } from "./components/Settings.js";
+import { Shortcuts } from "./components/Shortcuts.js";
+import { Dialog } from "./components/Dialog.js";
 import { UpdateBar } from "./components/UpdateBar.js";
 
 export default function App() {
@@ -16,6 +18,9 @@ export default function App() {
   const [secret, setSecret] = useState<string | null>(null);
   const [prefs, setPrefsState] = useState<Prefs>(loadPrefs);
   const [settings, setSettings] = useState(false);
+  const [keys, setKeys] = useState(false);
+  /** A link came in for a review folder that isn't on this computer. */
+  const [lost, setLost] = useState(false);
   const [link, setLink] = useState<{ media: string; frame: number } | null>(null);
 
   useEffect(() => {
@@ -58,19 +63,21 @@ export default function App() {
     if (path) open(path);
   }, [backend, open]);
 
-  // cerno:// links: find the project among recent folders and jump to the frame.
+  // cerno:// links: find the project's folder on this computer and jump to the frame.
   const openLink = useCallback(
     async (url: string) => {
       const l = parseCernoLink(url);
       if (!l || !backend || !config) return;
-      for (const r of config.recent) {
-        const p = parseProject(await backend.readText(r.path, paths.project));
+      const known = [...config.recent.map((r) => r.path), ...projectPaths(l.project, await backend.pairingCard("cerno"))];
+      for (const path of new Set(known)) {
+        const p = parseProject(await backend.readText(path, paths.project).catch(() => null));
         if (p?.id === l.project) {
-          open(r.path);
+          open(path);
           setLink({ media: l.media, frame: l.frame });
           return;
         }
       }
+      setLost(true);
     },
     [backend, config, open]
   );
@@ -87,6 +94,7 @@ export default function App() {
     return backend.on("menu", (cmd) => {
       if (cmd === "open-folder") void pick();
       if (cmd === "settings") setSettings(true);
+      if (cmd === "shortcuts") setKeys(true);
     });
   }, [backend, pick]);
 
@@ -113,12 +121,27 @@ export default function App() {
           prefs={prefs}
           setPrefs={setPrefs}
           onSettings={() => setSettings(true)}
+          onKeys={() => setKeys(true)}
           onOpenFolder={() => void pick()}
           onConfig={saveConfig}
           link={link}
         />
       )}
       {settings && <Settings config={config} prefs={prefs} onConfig={saveConfig} onPrefs={setPrefs} onClose={() => setSettings(false)} />}
+      {keys && <Shortcuts onClose={() => setKeys(false)} />}
+      {lost && (
+        <Dialog title="That review folder isn't here yet" onClose={() => setLost(false)}>
+          <p>The link opens a shot in a folder Cerno hasn't opened on this computer. Open the shared folder once, then use the link again.</p>
+          <div className="dialog-actions">
+            <button className="btn" onClick={() => setLost(false)}>
+              Not now
+            </button>
+            <button className="btn is-primary" onClick={() => (setLost(false), void pick())}>
+              Open folder…
+            </button>
+          </div>
+        </Dialog>
+      )}
       <UpdateBar backend={backend} />
     </>
   );

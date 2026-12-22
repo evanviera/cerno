@@ -1,7 +1,9 @@
 import { useState } from "react";
 import type { AppConfig } from "../types";
 import { THEMES, type Prefs } from "../lib/prefs.js";
+import { withHint } from "../lib/keymap.js";
 import { Dialog } from "./Dialog.js";
+import { GHOSTS, HOLDS } from "./ViewControls.js";
 
 interface Props {
   config: AppConfig;
@@ -33,17 +35,24 @@ export function Settings({ config, prefs, onConfig, onPrefs, onClose }: Props) {
 
         <label className="field-label">Notes and drawings</label>
         <label className="check">
-          Keep a drawing on screen for
+          Keep a drawing up
           <select value={prefs.hold} onChange={(e) => onPrefs({ hold: Number(e.target.value) })}>
-            {[0, 2, 4, 8, 12, 24].map((h) => (
-              <option key={h} value={h}>
-                {h === 0 ? "its frame only" : `${h} more frames`}
+            {HOLDS.map((h) => (
+              <option key={h.hold} value={h.hold}>
+                {h.label}
               </option>
             ))}
           </select>
         </label>
         <label className="check">
-          <input type="checkbox" checked={prefs.ghost} onChange={(e) => onPrefs({ ghost: e.target.checked })} /> Show nearby drawings faintly while drawing
+          Ghosts of nearby drawings, while you draw
+          <select value={prefs.ghost ? prefs.ghostCount : 0} onChange={(e) => onPrefs(Number(e.target.value) ? { ghost: true, ghostCount: Number(e.target.value) } : { ghost: false })}>
+            {GHOSTS.map((g) => (
+              <option key={g.count} value={g.count}>
+                {g.label}
+              </option>
+            ))}
+          </select>
         </label>
         <label className="check">
           <input type="checkbox" checked={prefs.carryNotes} onChange={(e) => onPrefs({ carryNotes: e.target.checked })} /> Show open notes from earlier versions
@@ -57,7 +66,7 @@ export function Settings({ config, prefs, onConfig, onPrefs, onClose }: Props) {
           <input type="checkbox" checked={prefs.waveform} onChange={(e) => onPrefs({ waveform: e.target.checked })} data-testid="show-waveform" /> Show the sound's waveform under the timeline
         </label>
         <label className="check">
-          <input type="checkbox" checked={prefs.playAll} onChange={(e) => onPrefs({ playAll: e.target.checked })} /> Play on into the next item (Shift+P)
+          <input type="checkbox" checked={prefs.playAll} onChange={(e) => onPrefs({ playAll: e.target.checked })} /> {withHint("Play on into the next item", "playAll")}
         </label>
 
         <label className="field-label">Client links</label>

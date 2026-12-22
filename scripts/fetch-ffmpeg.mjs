@@ -94,23 +94,103 @@ function checkShipped(ff) {
   const encoders = list("encoders");
   const filters = list("filters");
   const muxers = list("muxers");
+  const bsfs = list("bsfs");
   const missing = [
     ...["aac", "mjpeg", "pcm_s16le"].filter((e) => !encoders.includes(` ${e} `)),
     ...["scale", "split", "setpts", "setsar", "hstack", "format", "aresample"].filter((f) => !filters.includes(` ${f} `)),
-    ...["mp4", "image2", "null", "s16le"].filter((m) => !new RegExp(`\\s${m}\\s`).test(muxers))
+    ...["mp4", "image2", "null", "s16le"].filter((m) => !new RegExp(`\\s${m}\\s`).test(muxers)),
+    ...["h264_metadata"].filter((b) => !bsfs.split(/\s+/).includes(b))
   ];
   if (missing.length) throw new Error(`The bundled ffmpeg is missing ${missing.join(", ")}, which Cerno needs to make review copies.`);
   // Exactly what ffmpeg::wave does (raw samples out), on a second of sound in.
   const tone = Buffer.alloc(8000 * 2);
   for (let i = 0; i < 8000; i += 1) tone.writeInt16LE(Math.round(8000 * Math.sin(i / 3)), i * 2);
-  const raw = execFileSync(ff, ["-hide_banner", "-loglevel", "error", "-f", "s16le", "-ar", "8000", "-ac", "1", "-i", "pipe:0", "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "4000", "-f", "s16le", "-"], { input: tone });
+  const raw = execFileSync(
+    ff,
+    ["-hide_banner", "-loglevel", "error", "-f", "s16le", "-ar", "8000", "-ac", "1", "-i", "pipe:0", "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "4000", "-f", "s16le", "-"],
+    { input: tone }
+  );
   if (raw.length < 4000) throw new Error(`The bundled ffmpeg made ${raw.length} bytes of sound for the waveform (expected about 8000).`);
   console.log("ffmpeg: waveform samples");
+  // Exactly the scaler options color::convert spells out: a picture in, a movie's color and a JPEG's color out.
+  const picture = Buffer.alloc(64 * 64 * 3, 90);
+  for (const vf of [
+    "in_color_matrix=auto:out_color_matrix=bt709:out_range=tv,setsar=1,format=yuv420p,scale=w=32:h=32:in_color_matrix=bt709:out_color_matrix=bt601:out_range=pc",
+    "in_color_matrix=auto:out_color_matrix=bt601:out_range=pc"
+  ])
+    execFileSync(
+      ff,
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-s",
+        "64x64",
+        "-r",
+        "24",
+        "-i",
+        "pipe:0",
+        "-frames:v",
+        "1",
+        "-vf",
+        `scale=w=64:h=64:flags=bicubic:${vf},format=yuvj420p`,
+        "-c:v",
+        "mjpeg",
+        "-f",
+        "null",
+        "-"
+      ],
+      { input: picture, stdio: ["pipe", "inherit", "inherit"] }
+    );
+  console.log("ffmpeg: color conversion");
   if (triple.includes("apple-darwin") && process.arch === "arm64") {
     // Exactly what ffmpeg::works does: raw frames on stdin into VideoToolbox.
     const frame = Buffer.alloc((320 * 240 * 3) / 2, 128);
     frame.fill(16, 0, 320 * 240);
-    execFileSync(ff, ["-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "320x240", "-r", "24", "-i", "pipe:0", "-frames:v", "3", "-c:v", "h264_videotoolbox", "-b:v", "2000k", "-maxrate", "3200k", "-bufsize", "4000k", "-allow_sw", "1", "-profile:v", "high", "-g", "12", "-bf", "0", "-f", "null", "-"], { input: Buffer.concat([frame, frame, frame]), stdio: ["pipe", "inherit", "inherit"] });
+    execFileSync(
+      ff,
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "yuv420p",
+        "-s",
+        "320x240",
+        "-r",
+        "24",
+        "-i",
+        "pipe:0",
+        "-frames:v",
+        "3",
+        "-c:v",
+        "h264_videotoolbox",
+        "-b:v",
+        "2000k",
+        "-maxrate",
+        "3200k",
+        "-bufsize",
+        "4000k",
+        "-allow_sw",
+        "1",
+        "-profile:v",
+        "high",
+        "-g",
+        "12",
+        "-bf",
+        "0",
+        "-f",
+        "null",
+        "-"
+      ],
+      { input: Buffer.concat([frame, frame, frame]), stdio: ["pipe", "inherit", "inherit"] }
+    );
     console.log("ffmpeg: VideoToolbox encodes");
   } else if (triple.includes("windows") && !/ h264_(mf|nvenc|qsv|amf) /.test(encoders)) {
     throw new Error("The bundled ffmpeg has no Windows H.264 encoder (Media Foundation, NVENC, Quick Sync or AMF).");

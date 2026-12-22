@@ -6,7 +6,7 @@ import { newSecret, publicKey, signEvent, verifyEvent, type CernoEvent } from ".
 import { reduce, statusOf } from "../../src/lib/state.js";
 import { CHUNK, contentKey, liveRoom, newKey, openFile, openStream, openText, sealedSize, sealFile, sealStream, sealText, shareId } from "../../src/lib/seal.js";
 import { memorySource } from "../../src/player/bytes.js";
-import { estimateOffset, followAction } from "../../src/lib/live.js";
+import { estimateOffset, followAction, readyCount, sessionItems, sheetParts } from "../../src/lib/live.js";
 import { clientAllowed, parseShareUrl, shareUrl, teamEventsFor } from "../../src/lib/share.js";
 import { placeFrom } from "../../src/viewer/useShareLink.js";
 
@@ -104,6 +104,29 @@ describe("sealing", () => {
 });
 
 describe("live", () => {
+  it("counts who has the session's copies", () => {
+    const all = { have: 4, of: 4, pct: 1 };
+    const some = { have: 1, of: 4, pct: 0.3 };
+    expect(readyCount([{ name: "You", ready: all }, { name: "Gabe", ready: some }, { name: "Dana", ready: all }])).toEqual({ ready: 2, of: 3, waiting: ["Gabe"] });
+    // Someone on an older Cerno doesn't say, so they aren't counted either way.
+    expect(readyCount([{ name: "You", ready: all }, { name: "Old" }])).toEqual({ ready: 1, of: 1, waiting: [] });
+    expect(sessionItems(["a", "b", "a", ""], "c")).toEqual(["a", "b"]);
+    expect(sessionItems([], "c")).toEqual(["c"]);
+    expect(sessionItems(null, null)).toEqual([]);
+  });
+
+  it("sends a long drawing in messages the service passes on", () => {
+    const stroke = (n: number) => ({ tool: "pen" as const, color: "#fff", width: 0.004, points: Array.from({ length: n }, (_, i) => [i / n, 0.5] as [number, number]) });
+    const strokes = Array.from({ length: 40 }, () => stroke(120));
+    const parts = sheetParts(strokes);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(Math.max(...parts.map((p) => JSON.stringify(p).length))).toBeLessThan(20_000);
+    expect(parts.flatMap((p) => p.strokes)).toHaveLength(40);
+    expect(parts.map((p) => p.from)).toEqual(parts.map((_, i) => parts.slice(0, i).reduce((a, p) => a + p.strokes.length, 0)));
+    // Clearing is one empty message.
+    expect(sheetParts([])).toEqual([{ from: 0, strokes: [] }]);
+  });
+
   it("picks the sample with the shortest round trip", () => {
     expect(estimateOffset([{ t0: 0, t1: 600, t2: 200 }, { t0: 1000, t1: 1520, t2: 1040 }])).toEqual({ offset: 500, rtt: 40 });
   });

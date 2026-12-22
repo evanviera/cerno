@@ -1,13 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { MediaItem, Shot, Stroke } from "../types";
+import type { MediaItem, Shot } from "../types";
 import type { Command } from "../lib/keymap";
 import type { Note } from "../lib/state";
 import type { Status } from "../lib/events";
 import type { PlayerState } from "../player/player";
-import type { Tool } from "../components/DrawLayer";
 import type { ShareLink } from "./useShareLink";
-import { reduce, statusOf } from "../lib/state.js";
-import { fileName } from "../lib/share.js";
+import { noteBeside, reduce, statusOf } from "../lib/state.js";
 import { publicKey } from "../lib/events.js";
 import { useMedia, type MediaLoader } from "../player/useMedia.js";
 import { TopBar } from "../components/TopBar.js";
@@ -15,15 +13,19 @@ import { Viewer, type CompareMode } from "../components/Viewer.js";
 import { Transport } from "../components/Transport.js";
 import { NotesPanel, type NotesPanelHandle } from "../components/NotesPanel.js";
 import { SessionControls } from "../components/SessionControls.js";
-import { Shortcuts } from "../components/Shortcuts.js";
+import { Shortcuts, useKeymap } from "../components/Shortcuts.js";
 import { STATUS_LABEL } from "../components/ShotList.js";
 import { useReviewKeys } from "../components/useReviewKeys.js";
-import { runPlayback } from "../components/playbackKeys.js";
+import { runDrawing, runPlayback } from "../components/playbackKeys.js";
+import { useNoteDrawing } from "../components/useNoteDrawing.js";
 import { useLive } from "../components/useLive.js";
 import { useView } from "../components/useView.js";
 import { PEN_COLORS, PEN_WIDTHS } from "../lib/prefs.js";
 import { browserSecret } from "./useShareLink.js";
+import { saveCopy } from "./download.js";
 
+/** Commands the client viewer has no use for. */
+const APP_ONLY: Command[] = ["playAll", "guides", "fullScreen", "toggleList", "toggleNotes"];
 const NO_GUIDES = { matte: null, matteOpacity: 0.85, guideThirds: false, guideSafe: false, guideCenter: false };
 
 // The review a client sees in their browser: the versions they were sent,
@@ -43,24 +45,28 @@ export function shotsFrom(link: ShareLink): Shot[] {
 
 const toBuffer = (u: Uint8Array) => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
 
-function usePoster(link: ShareLink, item: MediaItem): string | null {
+function usePoster(link: Pick<ShareLink, "file">, media: string | null): string | null {
   const [url, setUrl] = useState<string | null>(null);
+  const { file } = link;
   useEffect(() => {
     let u: string | null = null;
-    link
-      .file(item.id, "poster.jpg")
-      .then((b) => setUrl((u = URL.createObjectURL(new Blob([toBuffer(b)], { type: "image/jpeg" })))))
+    let dead = false;
+    setUrl(null);
+    if (!media) return;
+    file(media, "poster.jpg")
+      .then((b) => !dead && setUrl((u = URL.createObjectURL(new Blob([toBuffer(b)], { type: "image/jpeg" })))))
       .catch(() => {});
     return () => {
+      dead = true;
       if (u) URL.revokeObjectURL(u);
     };
-  }, [link, item.id]);
+  }, [file, media]);
   return url;
 }
 
 function ClientShot({ link, shot, on, status, onPick }: { link: ShareLink; shot: Shot; on: boolean; status: Status; onPick: () => void }) {
   const top = shot.versions[shot.versions.length - 1];
-  const img = usePoster(link, top);
+  const img = usePoster(link, top.id);
   return (
     <button className={`shot ${on ? "is-on" : ""}`} onClick={onPick} data-testid="shot" data-shot={shot.name}>
       <span className="shot-thumb">{img ? <img src={img} alt="" draggable={false} /> : <span className="shot-thumb-empty" />}</span>
@@ -88,10 +94,8 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
   const me = useMemo(() => publicKey(browserSecret()), []);
   const [shotKey, setShotKey] = useState<string | null>(null);
   const [mediaId, setMediaId] = useState<string | null>(null);
-  const [tool, setTool] = useState<Tool>(null);
   const [color, setColor] = useState<string>(PEN_COLORS[0]);
   const [width, setWidth] = useState<number>(PEN_WIDTHS[1]);
-  const [pending, setPending] = useState<Stroke[]>([]);
   const [activeNote, setActiveNote] = useState<string | null>(null);
   const [compare, setCompare] = useState<{ mode: CompareMode; other: string; split: number; opacity: number; offset: number } | null>(null);
   const [pstate, setPstate] = useState<PlayerState | null>(null);
@@ -99,6 +103,7 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
   const [toast, setToast] = useState<string | null>(null);
   const notesRef = useRef<NotesPanelHandle>(null);
   const jRate = useRef(1);
+  useKeymap();
 
   const shot = shots.find((s) => s.key === shotKey) ?? shots[0] ?? null;
   const item = shot ? shot.versions.find((v) => v.id === mediaId) ?? shot.versions[shot.versions.length - 1] : null;
@@ -112,13 +117,16 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
       key: cmp ? `cmp:${id}` : id,
       meta: it.meta,
       maxFrames: cmp ? 36 : undefined,
+      lean: cmp,
       bytes: async (f) => (it.files.includes(f) ? toBuffer(await link.file(id, f)) : null),
+      source: async (f) => (!it.files.includes(f) ? null : f === "review.mp4" || f === "scrub.mp4" ? link.copy(id, f) : link.source(id, f)),
       imageUrl: async (f) => (it.files.includes(f) ? URL.createObjectURL(new Blob([toBuffer(await link.file(id, f))], { type: "image/jpeg" })) : null)
     };
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const loader = useMemo(() => (item ? loaderFor(item.id) : null), [item?.id]);
   const media = useMedia(loader);
+  const poster = usePoster(link, item?.id ?? null);
   const otherItem = compare ? shot?.versions.find((v) => v.id === compare.other) ?? null : null;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const otherLoader = useMemo(() => (otherItem ? loaderFor(otherItem.id, true) : null), [otherItem?.id]);
@@ -148,6 +156,7 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
     shot: shot?.key ?? null,
     fps: p?.fps ?? 24,
     pstate,
+    items: item ? [item.id] : [],
     onFollow: (_s, m) => {
       const it = manifest.items.find((i) => i.id === m);
       if (!it) return;
@@ -155,6 +164,12 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
       setMediaId(m);
     }
   });
+
+  // In a session: this browser is ready once the version on screen is open.
+  const inSession = !!live.session;
+  const loaded = !media.loading && !media.error && !!(media.player || media.still);
+  const { report } = live;
+  useEffect(() => report(inSession ? { have: loaded ? 1 : 0, of: 1, pct: loaded ? 1 : 0 } : null), [report, inSession, loaded]);
 
   const frame = pstate?.frame ?? 0;
   const notes = useMemo(() => (item ? state.notes.get(item.id) ?? [] : []), [state, item]);
@@ -171,42 +186,55 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
     }
   };
 
-  const saveNote = async (text: string, range: boolean) => {
-    if (!item) return;
-    const loop = pstate?.loop;
-    const e = await send({ kind: "note", media: item.id, frame: range && loop ? loop.in : frame, frameEnd: range && loop ? loop.out : undefined, text, drawing: pending.length ? pending : undefined });
-    if (!e) return;
-    setPending([]);
-    setTool(null);
-    setActiveNote(e.id);
-    live.clearLive();
-  };
-
-  const setStatus = (s: Status) => item && void send({ kind: "status", media: item.id, status: s }, s === "approved" ? `${shot?.name} ${item.label} approved. Thank you!` : s === "changes" ? "Sent. The team will see you asked for changes." : undefined);
-
   const selectNote = (n: Note) => {
     setActiveNote(n.id);
     p?.pause();
     void p?.seek(n.frame);
   };
 
+  const drawing = useNoteDrawing({
+    itemId: item?.id ?? null,
+    notes,
+    me,
+    live,
+    goTo: selectNote,
+    edit: async (n, strokes) => !!(await send({ kind: "edit", target: n.id, drawing: strokes })),
+    remove: async (n) => !!(await send({ kind: "delete", target: n.id })),
+    flash
+  });
+  const saveNote = async (text: string, range: boolean) => {
+    if (!item) return;
+    const loop = pstate?.loop;
+    const e = await send({ kind: "note", media: item.id, frame: range && loop ? loop.in : frame, frameEnd: range && loop ? loop.out : undefined, text, drawing: drawing.strokes.length ? drawing.strokes : undefined });
+    if (!e) return;
+    drawing.reset();
+    drawing.setTool(null);
+    setActiveNote(e.id);
+    live.clearLive();
+  };
+
+  const setStatus = (s: Status) => item && void send({ kind: "status", media: item.id, status: s }, s === "approved" ? `${shot?.name} ${item.label} approved. Thank you!` : s === "changes" ? "Sent. The team will see you asked for changes." : undefined);
+
   const pick = (s: Shot, v?: MediaItem) => {
     setShotKey(s.key);
     setMediaId(v?.id ?? null);
-    setPending([]);
     setActiveNote(null);
     setCompare(null);
   };
 
+  const [saving, setSaving] = useState<number | null>(null);
   const download = async () => {
-    if (!item || !shared) return;
-    const f = shared.kind === "image" ? "still.jpg" : "review.mp4";
-    const bytes = await link.file(item.id, f);
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([toBuffer(bytes)], { type: shared.kind === "image" ? "image/jpeg" : "video/mp4" }));
-    a.download = `${shared.shot}_${shared.label}${f === "still.jpg" ? ".jpg" : ".mp4"}`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    if (!item || !shared || saving !== null) return;
+    const still = shared.kind === "image";
+    setSaving(0);
+    try {
+      const src = await link.source(item.id, still ? "still.jpg" : "review.mp4");
+      await saveCopy(src, `${shared.shot}_${shared.label}${still ? ".jpg" : ".mp4"}`, still ? "image/jpeg" : "video/mp4", setSaving);
+    } catch (e) {
+      flash(e instanceof Error ? e.message : "The download stopped. Try again.");
+    } finally {
+      setSaving(null);
+    }
   };
 
   const versions = shot?.versions ?? [];
@@ -215,7 +243,7 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
 
   const view = useView(item?.id ?? null);
   useReviewKeys((c: Command) => {
-    if (runPlayback(c, p, frame, jRate)) return;
+    if (runPlayback(c, p, frame, jRate) || runDrawing(c, drawing, p)) return;
     if (c !== "fullScreen" && c !== "leave" && view.run(c)) return;
     switch (c) {
       case "prevVersion":
@@ -230,16 +258,18 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
       case "nextShot":
         if (sIndex >= 0 && sIndex < shots.length - 1) pick(shots[sIndex + 1]);
         return;
-      case "draw":
-        setTool((t) => (t && t !== "pointer" ? null : "pen"));
-        p?.pause();
+      case "mute":
+        p?.setMuted(!p.state.muted);
         return;
+      case "prevNote":
+      case "nextNote": {
+        const next = noteBeside(notes, frame, c === "nextNote" ? 1 : -1);
+        if (next) selectNote(next);
+        return;
+      }
       case "note":
         p?.pause();
         notesRef.current?.focus();
-        return;
-      case "undoStroke":
-        setPending((s) => s.slice(0, -1));
         return;
       case "approve":
         setStatus("approved");
@@ -254,9 +284,6 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
     }
     return false;
   });
-
-  const reviewFile = item ? fileName(item.id, meta?.kind === "image" ? "still.jpg" : "review.mp4") : "";
-  const got = link.progress[reviewFile];
 
   return (
     <div className="project is-client" style={{ gridTemplateColumns: `${shots.length > 1 ? "248px" : "0"} 1fr 320px` }}>
@@ -293,15 +320,15 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
             compareWith={compare?.other ?? null}
             allShots={[shot]}
             ready={() => true}
-            onVersion={(v) => (setMediaId(v.id), setPending([]))}
+            onVersion={(v) => setMediaId(v.id)}
             onStatus={setStatus}
             onCompare={(mode, other) => setCompare(mode && other ? { mode, other, split: compare?.split ?? 0.5, opacity: compare?.opacity ?? 0.5, offset: compare?.offset ?? 0 } : null)}
             actions={
               <>
                 <SessionControls live={live} place="link" />
                 {manifest.downloads && (
-                  <button className="btn" onClick={() => void download()}>
-                    Download
+                  <button className="btn" data-testid="download" disabled={saving !== null} onClick={() => void download()}>
+                    {saving === null ? "Download" : `Downloading ${Math.round(saving * 100)}%`}
                   </button>
                 )}
                 {status !== "changes" && (
@@ -323,23 +350,19 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
           <div className="stage-empty">Nothing to review in this link.</div>
         ) : media.error ? (
           <div className="stage-empty">{media.error}</div>
-        ) : !media.key || media.loading ? (
-          <div className="stage-empty" data-testid="stage-wait">
-            {got !== undefined && got < 1 ? `Downloading ${item.label}… ${Math.round(got * 100)}%` : "Opening…"}
-          </div>
         ) : (
           <Viewer
             media={media}
             meta={meta}
+            poster={poster}
             state={pstate}
             notes={notes}
             activeNote={activeNote}
-            pending={pending}
-            tool={tool}
+            drawing={drawing}
             color={color}
             width={width}
             hold={0}
-            ghost={false}
+            ghosts={0}
             strip={null}
             zoom={view.zoom}
             onZoom={view.setZoom}
@@ -349,10 +372,8 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
             fitted={view.fitted}
             compare={compare && otherItem ? { mode: compare.mode, media: otherMedia, label: otherItem.label, mainLabel: item.label, offset: compare.offset, split: compare.split, opacity: compare.opacity } : null}
             live={live.overlay}
-            onStroke={(s) => {
-              setPending((l) => [...l, s]);
-              live.clearLive();
-            }}
+            onStroke={(s) => (drawing.add(s), live.clearLive())}
+            onEditDrawing={drawing.pickUp}
             onDrawing={live.drawing}
             onPointer={live.pointer}
             onSeek={(f, drag) => {
@@ -370,7 +391,7 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
           <Transport
             state={pstate}
             isStill={meta.kind === "image"}
-            tool={tool}
+            drawing={drawing}
             color={color}
             width={width}
             onPlay={() => p?.toggle()}
@@ -378,14 +399,9 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
             onLoopToggle={() => p?.setLooping(!p.state.looping)}
             onRate={(r) => p?.setRate(r)}
             onMute={() => p?.setMuted(!p.state.muted)}
-            onTool={(t) => {
-              setTool(t);
-              if (t) p?.pause();
-            }}
+            onTool={(t) => (drawing.setTool(t), t && p?.pause())}
             onColor={setColor}
             onWidth={setWidth}
-            onUndo={() => setPending((s) => s.slice(0, -1))}
-            canUndo={pending.length > 0}
           />
         )}
       </main>
@@ -397,7 +413,7 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
         frame={frame}
         loop={pstate?.loop ?? null}
         me={me}
-        pendingStrokes={pending.length}
+        pendingStrokes={drawing.strokes.length}
         activeId={activeNote}
         canWrite={!!item && !!meta}
         onSelect={selectNote}
@@ -405,9 +421,13 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
         onReply={(n, t) => void send({ kind: "reply", target: n.id, text: t })}
         onEdit={(n, t) => void send({ kind: "edit", target: n.id, text: t })}
         onDelete={(n) => void send({ kind: "delete", target: n.id })}
-        onClearStrokes={() => setPending([])}
+        onClearStrokes={drawing.clear}
+        onEditDrawing={drawing.open}
+        changing={drawing.note}
+        onSaveDrawing={() => void drawing.save()}
+        onCancelDrawing={() => (drawing.reset(), drawing.setTool(null))}
       />
-      {help && <Shortcuts onClose={() => setHelp(false)} />}
+      {help && <Shortcuts hide={APP_ONLY} onClose={() => setHelp(false)} />}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );

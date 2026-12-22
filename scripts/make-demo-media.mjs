@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 const out = new URL("../public/demo/", import.meta.url).pathname;
 const force = process.argv.includes("--force");
-if (existsSync(join(out, "manifest.json")) && !force) {
+if (existsSync(join(out, "media", "dd00000000000001", "meta.json")) && !force) {
   console.log("Demo media already made (use --force to remake).");
   process.exit(0);
 }
@@ -66,7 +66,7 @@ for (const [path, src, secs, fps] of clips) {
   });
   writeFileSync(join(dir, "wave.bin"), wave);
   const size = 40_000_000 + Math.round(Math.random() * 20_000_000);
-  const meta = { format: 1, id, kind: "video", frames, fps, width: path.startsWith("qa/") ? 320 : W, height: path.startsWith("qa/") ? 180 : H, timecode: path.startsWith("sh020") ? "01:00:10:00" : "00:00:00:00", hasAudio: true, wave: true, codec: "prores", source: { name: path.split("/").pop(), size }, encoder: "libx264 (demo)", app: "demo", madeAt: t };
+  const meta = { format: 1, id, kind: "video", frames, fps, width: path.startsWith("qa/") ? 320 : W, height: path.startsWith("qa/") ? 180 : H, timecode: path.startsWith("sh020") ? "01:00:10:00" : "00:00:00:00", hasAudio: true, wave: true, codec: "prores", source: { name: path.split("/").pop(), size, path, mtime: t }, encoder: "libx264 (demo)", app: "demo", madeAt: t };
   writeFileSync(join(dir, "meta.json"), JSON.stringify(meta, null, 2));
   files.push({ path, size, mtime: t, local: true });
   ids[path] = id;
@@ -80,7 +80,7 @@ for (const [path, src] of stills) {
   mkdirSync(dir, { recursive: true });
   ff(["-f", "lavfi", "-i", src, "-frames:v", "1", "-q:v", "2", join(dir, "still.jpg")]);
   ff(["-i", join(dir, "still.jpg"), "-vf", "scale=480:-2", "-q:v", "4", join(dir, "poster.jpg")]);
-  const meta = { format: 1, id, kind: "image", frames: 1, fps: [24, 1], width: W, height: H, hasAudio: false, codec: "png", source: { name: path.split("/").pop(), size: 2_400_000 }, encoder: "demo", app: "demo", madeAt: t };
+  const meta = { format: 1, id, kind: "image", frames: 1, fps: [24, 1], width: W, height: H, hasAudio: false, codec: "png", source: { name: path.split("/").pop(), size: 2_400_000, path, mtime: t }, encoder: "demo", app: "demo", madeAt: t };
   writeFileSync(join(dir, "meta.json"), JSON.stringify(meta, null, 2));
   files.push({ path, size: 2_400_000, mtime: t, local: true });
   ids[path] = id;
@@ -88,7 +88,26 @@ for (const [path, src] of stills) {
   console.log("made", path);
 }
 
+// A six-minute cut, listed only with ?scenario=long: the frame chart over and
+// over (frame n shows chart frame n % 120), with noise along the top so it's too
+// big to arrive in one go, and a tone that climbs 5 Hz a second.
+{
+  const id = "dd00000000000001";
+  const dir = join(out, "media", id);
+  mkdirSync(dir, { recursive: true });
+  const loop = join(dir, "loop.mp4");
+  ff(["-f", "lavfi", "-i", "color=c=black:s=320x180:r=24:d=5,geq=lum='if(lt(Y\\,48)\\,random(1)*200\\,32+mod(N*5\\,192))':cb=128:cr=128",
+    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "12", "-keyint_min", "12", "-sc_threshold", "0", "-bf", "0", "-crf", "30", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", loop]);
+  ff(["-f", "lavfi", "-i", "aevalsrc='0.4*sin(2*PI*(300+5*floor(t))*t)':s=48000:d=360", "-ac", "2", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", join(dir, "audio.m4a")]);
+  ff(["-stream_loop", "71", "-i", loop, "-i", join(dir, "audio.m4a"), "-map", "0:v", "-map", "1:a", "-c", "copy", "-movflags", "+faststart", join(dir, "review.mp4")]);
+  ff(["-i", loop, "-frames:v", "1", "-q:v", "4", join(dir, "poster.jpg")]);
+  rmSync(loop);
+  const meta = { format: 1, id, kind: "video", frames: 8640, fps: [24, 1], width: 320, height: 180, timecode: "01:00:00:00", hasAudio: true, audio: "audio.m4a", scrub: false, codec: "prores", source: { name: "long_cut_v001.mov", size: 900_000_000, path: "qa/long_cut_v001.mov", mtime: t }, encoder: "libx264 (demo)", app: "demo", madeAt: t };
+  writeFileSync(join(dir, "meta.json"), JSON.stringify(meta, null, 2));
+  console.log("made qa/long_cut_v001.mov");
+}
+
 // A fixed project.json, so two browser windows (the live-session tests) share one project and live room.
-const project = { format: 1, id: "project_00000000demo0001", name: "Two Embers shots", live: createHash("sha256").update("cerno demo live room").digest("hex"), createdAt: 1766188800000 };
-writeFileSync(join(out, "manifest.json"), JSON.stringify({ name: "Two Embers shots", files, ids, project }, null, 2));
+const project = { format: 1, id: "project_00000000demo0001", name: "Lamplight shots", live: createHash("sha256").update("cerno demo live room").digest("hex"), createdAt: 1766188800000 };
+writeFileSync(join(out, "manifest.json"), JSON.stringify({ name: "Lamplight shots", files, ids, project }, null, 2));
 console.log("Demo project ready in public/demo/");

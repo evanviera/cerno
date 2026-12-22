@@ -7,7 +7,7 @@ import type { Note } from "../lib/state";
 import type { ShareInfo } from "../lib/events";
 import type { Player } from "../player/player";
 import { frameImage } from "../lib/draw.js";
-import { atriumChannels, cernoCard, cernoLink, limnVaults, locusBoards, noteName, type AtriumTarget, type CernoNote } from "../lib/pairing.js";
+import { atriumChannels, cernoCard, cernoLink, limnNote, limnTargets, locusBoards, noteName, webLink, type AtriumTarget, type CernoNote, type LimnTarget } from "../lib/pairing.js";
 import { Dialog } from "./Dialog.js";
 
 // Hand-offs to the rest of the suite, through Forme pairing on this computer
@@ -15,14 +15,19 @@ import { Dialog } from "./Dialog.js";
 // note, save a frame into a Locus board. Cerno never touches another app's
 // data; it leaves a note (or, for Locus, adds an image file to the board's folder).
 
+/** The Limn board a card went to last, on this computer. */
+const LIMN_LAST = "cerno:limn:last";
+
 type Pick = { title: string; options: { id: string; label: string; detail?: string }[]; onPick: (id: string) => void } | null;
 
 export interface Suite {
   pick: Pick;
   setPick: (p: Pick) => void;
-  atrium(event: CernoNote["event"], o: { media?: MediaItem; shot?: Shot | null; frame?: number; url?: string; text?: string }): Promise<string | null>;
+  atrium(event: CernoNote["event"], o: { media?: string; more?: number; frame?: number; url?: string }): Promise<string | null>;
   limn(n: Note, item: MediaItem, shot: Shot | null, image: Uint8Array | null): Promise<string | null>;
   locus(name: string, image: Uint8Array): Promise<string | null>;
+  /** Copies a web link that opens this frame in Cerno, for anyone with the folder. */
+  copyLink(media: string, frame: number): Promise<string | null>;
   noteExtra: (n: Note, item: MediaItem | null, shot: Shot | null, player: Player | null, still: HTMLImageElement | null) => React.ReactNode;
   postShare: (s: ShareInfo) => void;
   flash: (t: string) => void;
@@ -51,7 +56,7 @@ export function useSuite({ backend, project, config, flash }: { backend: Backend
   }), []);
 
   const atrium = useCallback(
-    async (event: CernoNote["event"], o: { media?: MediaItem; shot?: Shot | null; frame?: number; url?: string; text?: string }) => {
+    async (event: CernoNote["event"], o: { media?: string; more?: number; frame?: number; url?: string }) => {
       const targets = atriumChannels(await backend.pairingCard("atrium"));
       if (!targets.length) return "Open Atrium on this computer first, then try again.";
       const remembered = localStorage.getItem(`cerno:atrium:${project.file?.id}`);
@@ -69,10 +74,11 @@ export function useSuite({ backend, project, config, flash }: { backend: Backend
         workspace: target.workspace,
         channel: target.channel,
         event,
-        media: o.media?.id,
+        media: o.media,
+        more: o.more,
         frame: o.frame,
         url: o.url,
-        link: o.media ? cernoLink(project.file!.id, o.media.id, o.frame) : undefined,
+        link: o.media ? cernoLink(project.file!.id, o.media, o.frame) : undefined,
         by: { name: config.name, email: config.account?.email },
         at: Date.now()
       };
@@ -84,28 +90,31 @@ export function useSuite({ backend, project, config, flash }: { backend: Backend
 
   const limn = useCallback(
     async (n: Note, item: MediaItem, shot: Shot | null, image: Uint8Array | null) => {
-      const vaults = limnVaults(await backend.pairingCard("limn"));
-      if (!vaults.length) return "Open Limn on this computer first, then try again.";
-      const id = await choose("Make the card in which Limn board?", vaults.map((v) => ({ id: v.id, label: v.name, detail: v.path })));
-      const vault = vaults.find((v) => v.id === id);
-      if (!vault) return null;
+      const targets = limnTargets(await backend.pairingCard("limn"));
+      if (targets === "old") return "Update Limn on this computer to make cards from notes.";
+      if (!targets.length) return "Open a board in Limn on this computer first, then try again.";
+      // The board used last comes first.
+      const idOf = (t: LimnTarget) => `${t.path}\n${t.board}`;
+      const last = localStorage.getItem(LIMN_LAST);
+      const sorted = [...targets.filter((t) => idOf(t) === last), ...targets.filter((t) => idOf(t) !== last)];
+      const id = await choose("Make the card on which Limn board?", sorted.map((t) => ({ id: idOf(t), label: t.boardName, detail: t.vaultName })));
+      const to = targets.find((t) => idOf(t) === id);
+      if (!to) return null;
+      localStorage.setItem(LIMN_LAST, idOf(to));
       const name = noteName();
-      let imageFile: string | undefined;
-      if (image) imageFile = await backend.writeInto("forme:files", `${name}.png`, image);
-      const note = {
-        format: 1,
-        from: "cerno",
-        event: "card",
-        vault: vault.id,
-        title: `${shot?.name ?? item.name} ${item.label}, frame ${n.frame + 1}: ${n.text.split("\n")[0].slice(0, 80) || "drawing"}`,
+      let file: string | undefined;
+      if (image) file = await backend.writeInto("forme:files", `${name}.png`, image);
+      const note = limnNote(to, {
+        shot: shot?.name ?? item.name,
+        label: item.label,
         text: n.text,
-        image: imageFile ? imageFile.split(/[\\/]/).pop() : undefined,
+        frame: n.frame,
+        image: file?.split(/[\\/]/).pop(),
         link: cernoLink(project.file!.id, item.id, n.frame),
-        by: { name: config.name, email: config.account?.email },
-        at: Date.now()
-      };
+        by: { name: config.name, email: config.account?.email }
+      });
       await backend.leaveNote("limn", JSON.stringify(note));
-      return `Sent to Limn (${vault.name})`;
+      return `Sent to Limn (${to.board ? to.boardName : to.vaultName})`;
     },
     [backend, project.file, config, choose]
   );
@@ -130,9 +139,15 @@ export function useSuite({ backend, project, config, flash }: { backend: Backend
       </button>
     ) : null;
 
-  const postShare = (s: ShareInfo) => void atrium("share", { url: s.url, text: s.title }).then((r) => r && flash(r));
+  const postShare = (s: ShareInfo) => void atrium("share", { url: s.url, media: s.media[0], more: Math.max(0, s.media.length - 1) }).then((r) => r && flash(r));
 
-  return { pick, setPick, atrium, limn, locus, noteExtra, postShare, flash };
+  const copyLink = async (media: string, frame: number) => {
+    if (!project.file) return null;
+    await navigator.clipboard.writeText(webLink(project.file.id, media, frame));
+    return "Link copied";
+  };
+
+  return { pick, setPick, atrium, limn, locus, copyLink, noteExtra, postShare, flash };
 }
 
 interface ActionsProps {
@@ -156,7 +171,10 @@ export function SuiteActions({ suite, item, shot, frame, notes, activeNote, play
   };
   return (
     <>
-      <button className="menu-item" onClick={() => run(() => suite.atrium("link", { media: item, shot, frame }))}>
+      <button className="menu-item" disabled={!item.id} onClick={() => run(() => suite.copyLink(item.id, frame))}>
+        Copy link to this frame
+      </button>
+      <button className="menu-item" onClick={() => run(() => suite.atrium("link", { media: item.id, frame }))}>
         Post this frame to Atrium…
       </button>
       <button

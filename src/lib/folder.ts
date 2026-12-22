@@ -6,7 +6,7 @@ import { bytesToHex, randomBytes } from "@noble/hashes/utils.js";
 // written once by the first computer and then only read.
 
 export const DATA_DIR = "cerno-data";
-export const FORMAT_VERSION = 5;
+export const FORMAT_VERSION = 6;
 
 export const paths = {
   project: `${DATA_DIR}/project.json`,
@@ -59,8 +59,11 @@ never modified. Format version ${FORMAT_VERSION}.
 - \`media/<id>/\`: review proxies made by the computer that added the file.
   \`<id>\` is a content id: 16 hex chars of xxh3 over the file size, the first MiB and the last MiB
   (sequences: over the frame count and the first and last frames). Renamed or moved files keep it.
+  A file that has another's id but isn't the same all the way through (\`source.hash\`) gets its own: 16 hex of
+  xxh3 over "cerno-split:<that id>:<its full hash>".
   - \`meta.json\`: { format, id, kind, frames, fps: [num, den], width, height, timecode?, hasAudio, audio?, scrub?, wave?, codec,
-    source: { name, size, path }, encoder, app, madeAt }
+    source: { name, size, path, mtime?, hash? }, encoder, app, madeAt }. \`hash\` is 32 hex of xxh3-128 over the whole
+    source (sequences: over each frame's size and bytes, in order).
   - \`review.mp4\`: H.264, up to 1920 px wide, source frame rate, GOP 12, no B-frames, AAC audio.
   - \`scrub.mp4\`: 640 px wide (384 for items over 20 minutes), every frame a keyframe, no audio, the same frames as
     review.mp4. Copies made by 0.1.1 have none for items over 20 minutes (\`scrub: false\`) until a computer adds one.

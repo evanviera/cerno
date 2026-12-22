@@ -7,7 +7,7 @@ import { AGENTS_MD, folderName, newProject, parseProject, paths, type ProjectFil
 import { groupFiles } from "../lib/shots.js";
 import { groupVersions, type Maybe } from "../lib/versions.js";
 import { reduce, type ReviewState } from "../lib/state.js";
-import { Eta, loadChecks, runningTimes, saveChecks, splitReviewable } from "../lib/reviewable.js";
+import { Eta, isSource, loadChecks, runningTimes, saveChecks, splitReviewable } from "../lib/reviewable.js";
 
 // One open review folder: its shots and versions, proxies, and everyone's
 // notes. Re-reads when the folder changes (a teammate's file synced in).
@@ -78,6 +78,8 @@ export function useProject(backend: Backend, root: string, secret: string, name:
   nameRef.current = name;
   const asked = useRef(new Set<string>());
   const idCache = useRef(new Map<string, string>());
+  /** Items already sent to be read through, by file, id and copies. */
+  const confirmed = useRef(new Set<string>());
 
   const readNotes = useCallback(async () => {
     const list = await backend.readNotes(root);
@@ -121,6 +123,15 @@ export function useProject(backend: Backend, root: string, secret: string, name:
       drafts.forEach((d, i) => got[i] && (map[d.paths[0]] = got[i]));
       setIds(map);
       const have = await loadMetas(Object.values(map));
+      // Items that aren't the file their copies were made from: is the id really theirs? ("ids" answers.)
+      const unsure = drafts.flatMap((d, i) => {
+        const m = have[got[i]];
+        const key = `${stamp(d)}|${got[i]}|${m?.madeAt}`;
+        if (!m || !d.local || confirmed.current.has(key) || isSource(d, m)) return [];
+        confirmed.current.add(key);
+        return [{ paths: d.paths, id: got[i] }];
+      });
+      if (unsure.length) await backend.confirmIds(root, unsure, nameRef.current).catch((e) => console.warn("confirm_ids", e));
       const settled = (d: (typeof drafts)[number]) => Date.now() - d.mtime >= SETTLE_MS;
       const settling = drafts.some((d, i) => got[i] && !have[got[i]] && d.local && !settled(d));
       // Before a movie is listed, check it has a picture (a header read).
@@ -169,6 +180,13 @@ export function useProject(backend: Backend, root: string, secret: string, name:
         asked.current.add(`scrub:${id}`);
         jobs.push({ id, kind: "scrub", paths: d.paths, size: d.size });
       });
+      // Copies made before 0.4 could have the wrong color: a computer with the original checks.
+      drafts.forEach((d, i) => {
+        const id = got[i];
+        if (!id || !have[id] || have[id].color || !d.local || asked.current.has(`color:${id}`)) return;
+        asked.current.add(`color:${id}`);
+        jobs.push({ id, kind: "color", paths: d.paths, size: d.size });
+      });
       if (jobs.length) await backend.makeProxies(root, jobs.map(({ size: _s, ...j }) => j), nameRef.current);
       window.clearTimeout(settleTimer.current);
       if (settling) settleTimer.current = window.setTimeout(() => void rescanRef.current(), SETTLE_MS);
@@ -191,6 +209,7 @@ export function useProject(backend: Backend, root: string, secret: string, name:
     setMetas({});
     asked.current.clear();
     idCache.current.clear();
+    confirmed.current.clear();
     void (async () => {
       let p = parseProject(await backend.readText(root, paths.project));
       if (!p) {
@@ -238,6 +257,11 @@ export function useProject(backend: Backend, root: string, secret: string, name:
         saveChecks(known);
       }
     });
+    // A file turned out not to be the one its id's copies are of: it has its own id now.
+    const stopIds = backend.on("ids", () => {
+      idCache.current.clear();
+      void rescan();
+    });
     const stopQueue = backend.on("queue", (payload) => setQueue(Array.isArray(payload) ? (payload as QueuedJob[]) : []));
     void backend.proxyQueue().then(setQueue, () => {});
     return () => {
@@ -245,6 +269,7 @@ export function useProject(backend: Backend, root: string, secret: string, name:
       stopChange();
       stopProxy();
       stopQueue();
+      stopIds();
     };
   }, [backend, readNotes, rescan, loadMetas]);
 

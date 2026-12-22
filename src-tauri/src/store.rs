@@ -218,13 +218,25 @@ pub fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String
 /// Bring online-only files down by reading them through, reporting bytes read
 /// of the total. Only when the person asks (a movie can be gigabytes).
 pub fn download(root: &Path, paths: &[String], mut progress: impl FnMut(u64, u64)) -> Result<(), String> {
-    use std::io::Read;
     let files: Vec<PathBuf> = paths.iter().map(|p| safe_join(root, p)).collect::<Result<_, _>>()?;
+    read_through(&files, |done, total| {
+        progress(done, total);
+        true
+    })
+    .map(|_| ())
+}
+
+/// Read files to their end, which makes a cloud drive download them. `progress`
+/// says whether to go on; false if it said to stop.
+pub fn read_through(files: &[PathBuf], mut progress: impl FnMut(u64, u64) -> bool) -> Result<bool, String> {
+    use std::io::Read;
     let total: u64 = files.iter().filter_map(|f| fs::metadata(f).ok()).map(|m| m.len()).sum();
     let mut done = 0u64;
     let mut buf = vec![0u8; 8 * 1024 * 1024];
-    progress(0, total);
-    for f in &files {
+    if !progress(0, total) {
+        return Ok(false);
+    }
+    for f in files {
         let mut file = fs::File::open(f).map_err(|e| format!("Couldn't download {}: {e}", f.display()))?;
         loop {
             let n = file.read(&mut buf).map_err(|e| format!("The download stopped: {e}"))?;
@@ -232,8 +244,10 @@ pub fn download(root: &Path, paths: &[String], mut progress: impl FnMut(u64, u64
                 break;
             }
             done += n as u64;
-            progress(done, total);
+            if !progress(done, total) {
+                return Ok(false);
+            }
         }
     }
-    Ok(())
+    Ok(true)
 }
