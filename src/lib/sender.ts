@@ -30,8 +30,8 @@ export interface Delivery {
   password: boolean;
   plain: boolean;
   size: number;
-  /** `base`: this file's sealing starts from here every time, so parts sent again are the same bytes. */
-  files: { path: string; name: string; size: number; base: string }[];
+  /** `pick`: what the file is read by. `folder`: how many files are in it. `base`: this file's sealing starts from here every time, so parts sent again are the same bytes. */
+  files: { pick: string; path: string; name: string; size: number; base: string; folder?: number }[];
   state: "sending" | "ready" | "failed";
   error?: string;
   got?: { count: number; last: number };
@@ -125,7 +125,7 @@ export class Sender {
       password: !!o.password,
       plain: o.plain,
       size: 0,
-      files: o.files.map((f) => ({ path: f.path, name: f.name, size: f.size, base: bytesToHex(randomBytes(8)) })),
+      files: o.files.map((f) => ({ pick: f.id, path: f.path, name: f.name, size: f.size, base: bytesToHex(randomBytes(8)), folder: f.files })),
       state: "sending"
     };
     d.size = d.files.reduce((t, f) => t + (d.plain ? f.size : sealedSize(f.size)), 0) + (await this.manifest(d)).length;
@@ -137,7 +137,7 @@ export class Sender {
   }
 
   private manifest(d: Delivery): Promise<Uint8Array> {
-    const m: DeliveryManifest = { format: 1, title: d.title, from: d.from, note: d.note, createdAt: d.createdAt, plain: d.plain, files: d.files.map(({ name, size }) => ({ name, size })) };
+    const m: DeliveryManifest = { format: 1, title: d.title, from: d.from, note: d.note, createdAt: d.createdAt, plain: d.plain, files: d.files.map(({ name, size, folder }) => ({ name, size, folder })) };
     return sealFile(new TextEncoder().encode(JSON.stringify(m)), hexToBytes(d.content), MANIFEST);
   }
 
@@ -169,8 +169,8 @@ export class Sender {
 
   /** Files no other delivery still needs can't be read any more. */
   private letGo(d: Delivery) {
-    const needed = new Set(this.state.list.filter((x) => x.state === "sending" && x.id !== d.id).flatMap((x) => x.files.map((f) => f.path)));
-    return this.backend.forgetPicked(d.files.map((f) => f.path).filter((p) => !needed.has(p))).catch(() => {});
+    const needed = new Set(this.state.list.filter((x) => x.state === "sending" && x.id !== d.id).flatMap((x) => x.files.map((f) => f.pick)));
+    return this.backend.forgetPicked(d.files.map((f) => f.pick).filter((p) => !needed.has(p))).catch(() => {});
   }
 
   /** Try until there's a connection. Anything else that goes wrong is final. */
@@ -224,7 +224,7 @@ export class Sender {
         const { n, i, bytes } = p;
         const f = d.files[n];
         const [from, to] = partRange(f.size, i);
-        const plain = await this.backend.readPicked(f.path, from, to - from);
+        const plain = await this.backend.readPicked(f.pick, from, to - from);
         signal.throwIfAborted();
         if (plain.length !== to - from) throw new Error(`${f.name} changed while it was being sent.`);
         const body = d.plain ? plain : await sealChunks(plain, i * PART_CHUNKS, f.size, key, dataName(n), hexToBytes(f.base));

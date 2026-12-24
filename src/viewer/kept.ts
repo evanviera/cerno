@@ -72,6 +72,39 @@ export async function dropFile(id: string, name: string): Promise<void> {
   }
 }
 
+/** A folder being saved straight to the client's disk: where, and which files are in place. Kept in IndexedDB, which can hold a folder's handle. */
+export interface KeptFolder {
+  top: FileSystemDirectoryHandle;
+  /** One byte per file, once it's known how many there are. */
+  done: Uint8Array | null;
+  /** Bytes in place. */
+  bytes: number;
+  expires: number;
+}
+
+async function folders<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const db = await new Promise<IDBDatabase>((ok, no) => {
+    const r = indexedDB.open("cerno-deliveries", 1);
+    r.onupgradeneeded = () => void r.result.createObjectStore("folders");
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+  try {
+    return await new Promise<T>((ok, no) => {
+      const t = db.transaction("folders", mode);
+      const r = f(t.objectStore("folders"));
+      t.oncomplete = () => ok(r.result);
+      t.onabort = t.onerror = () => no(t.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+const folderKey = (id: string, name: string) => `${id}/${name}`;
+export const keptFolder = (id: string, name: string): Promise<KeptFolder | null> => folders<KeptFolder | undefined>("readonly", (s) => s.get(folderKey(id, name)) as IDBRequest<KeptFolder | undefined>).then((f) => f ?? null, () => null);
+export const keepFolder = (id: string, name: string, f: KeptFolder) => folders("readwrite", (s) => s.put(f, folderKey(id, name)));
+export const forgetFolder = (id: string, name: string) => folders("readwrite", (s) => s.delete(folderKey(id, name)) as IDBRequest<undefined>).catch(() => undefined);
+
 /** Clear away saved files and links that ended. */
 export async function tidy(now = Date.now()): Promise<void> {
   const k = load();
@@ -82,6 +115,7 @@ export async function tidy(now = Date.now()): Promise<void> {
       } catch {
         // nothing there
       }
+      await folders("readwrite", (s) => s.delete(IDBKeyRange.bound(`${id}/`, `${id}/~`)) as IDBRequest<undefined>).catch(() => {});
       delete k[id];
       continue;
     }

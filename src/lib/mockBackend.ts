@@ -155,8 +155,11 @@ export function mockBackend(): Backend {
     async pickFiles() {
       return mockPicked.files;
     },
-    async readPicked(path, offset, length) {
-      return mockPicked.read(path, offset, length);
+    async pickFolders() {
+      return [mockPicked.folder()];
+    },
+    async readPicked(id, offset, length) {
+      return mockPicked.read(id, offset, length);
     },
     async forgetPicked() {},
     async pairingCard(app) {

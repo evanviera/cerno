@@ -17,7 +17,8 @@ export interface DeliveryManifest {
   createdAt: number;
   /** Not sealed: the page downloads these straight from the plain link. */
   plain: boolean;
-  files: { name: string; size: number }[];
+  /** `folder`: this is a folder as a zip ("<folder>.zip"), with this many files in it. */
+  files: { name: string; size: number; folder?: number }[];
 }
 
 /** File n's name on the service. */
@@ -79,11 +80,14 @@ export async function sayGot(service: string, id: string): Promise<void> {
   await call(service, `/api/shares/${id}/got`, { method: "POST" });
 }
 
+/** A folder goes by its own name, not its zip's. */
+export const shownName = (name: string, folder?: number) => (folder === undefined ? name : name.replace(/\.zip$/, ""));
+
 /** Why these files can't be sent, or null. */
 export function cantSend(files: PickedFile[], most: number): string | null {
   const empty = files.find((f) => !f.size);
-  if (empty) return `${empty.name} is empty.`;
-  if (files.length > 200) return "One link can hold up to 200 files. A folder is easier to send as a zip for now.";
+  if (empty) return `${shownName(empty.name, empty.files)} is empty.`;
+  if (files.length > 200) return "One link can hold up to 200 files. Put them in a folder and send that.";
   const size = files.reduce((t, f) => t + f.size, 0);
   // A little room for sealing.
   if (size * 1.001 > most) return `One link can hold up to ${Math.floor(most / 1024 ** 3)} GB.`;

@@ -5,6 +5,7 @@ import { plainUrl, readDelivery, type DeliveryManifest } from "../lib/delivery.j
 import { fileSize } from "../lib/reviewable.js";
 import { placeFrom, viewerService } from "./useShareLink.js";
 import { DeliveryFile } from "./DeliveryFile.js";
+import { DeliveryFolder } from "./DeliveryFolder.js";
 import { remember, tidy } from "./kept.js";
 
 // The page a client opens to download files (/d/<id>#<key>): no app, no
@@ -81,12 +82,16 @@ export function DeliveryApp() {
   const { manifest: m, key } = open;
   const until = new Date(open.info.expires).toLocaleDateString([], { month: "long", day: "numeric" });
   const total = m.files.reduce((t, f) => t + f.size, 0);
+  const count = m.files.reduce((t, f) => t + (f.folder ?? 1), 0);
+  const some = (n: number) => (n === 1 ? "1 file" : `${n.toLocaleString()} files`);
+  const what = m.files.length > 1 ? `${some(count)}, ${fileSize(total)}` : m.files[0]?.folder !== undefined ? `a folder of ${some(count)}` : "a file";
+  const detail = (f: { size: number; folder?: number }) => (f.folder === undefined ? fileSize(f.size) : `${some(f.folder)}, ${fileSize(f.size)}`);
   return (
     <Card>
       <h1>{m.title}</h1>
       <p className="muted">
         {m.from ? `${m.from} sent you ` : "You were sent "}
-        {m.files.length === 1 ? "a file" : `${m.files.length} files, ${fileSize(total)}`}. The link works until {until}.
+        {what}. The link works until {until}.
       </p>
       {m.note && <p className="delivery-note">{m.note}</p>}
       <div className="delivery-files">
@@ -97,14 +102,16 @@ export function DeliveryApp() {
                 <span className="delivery-name" title={f.name}>
                   {f.name}
                 </span>
-                <span className="faint">{fileSize(f.size)}</span>
+                <span className="faint">{detail(f)}</span>
                 <a className={`btn ${n === 0 ? "is-primary" : ""}`} data-testid="download" href={plainUrl(service, place!.id, n, f.name)} download={f.name}>
                   Download
                 </a>
               </div>
             </div>
+          ) : f.folder !== undefined ? (
+            <DeliveryFolder key={n} service={service} id={place!.id} sealKey={key} n={n} name={f.name} size={f.size} detail={detail(f)} active={active.current} primary={n === 0} files={f.folder} expires={open.info.expires} />
           ) : (
-            <DeliveryFile key={n} service={service} id={place!.id} sealKey={key} n={n} name={f.name} size={f.size} active={active.current} primary={n === 0} />
+            <DeliveryFile key={n} service={service} id={place!.id} sealKey={key} n={n} name={f.name} size={f.size} detail={detail(f)} active={active.current} primary={n === 0} />
           )
         )}
       </div>

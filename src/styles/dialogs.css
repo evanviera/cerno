@@ -308,6 +308,12 @@
   pointer-events: none;
 }
 
+/* Send files: choosing files or a folder. */
+.send-pick {
+  display: flex;
+  gap: var(--ui-space-4);
+}
+
 /* Send files: what this computer sent. */
 .sent {
   padding: var(--ui-space-3) 0;

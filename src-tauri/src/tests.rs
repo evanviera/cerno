@@ -578,27 +578,100 @@ fn only_picked_files_can_be_sent_and_only_unchanged() {
     let config = tempfile::tempdir().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("master.mov");
-    let other = dir.path().join("private.txt");
     fs::write(&file, b"0123456789").unwrap();
-    fs::write(&other, b"no").unwrap();
-    let path = file.to_string_lossy().into_owned();
-    assert!(sends::read(config.path(), &path, 0, 10).is_err());
+    assert!(sends::read(config.path(), &file.to_string_lossy(), 0, 10).is_err());
 
     let picked = sends::pick(config.path(), &[file.clone(), dir.path().to_path_buf()]).unwrap();
     assert_eq!(picked.len(), 1, "folders are left out");
     assert_eq!((picked[0].name.as_str(), picked[0].size, picked[0].local), ("master.mov", 10, true));
-    assert_eq!(sends::read(config.path(), &path, 2, 3).unwrap(), b"234");
-    assert_eq!(sends::read(config.path(), &path, 8, 100).unwrap(), b"89");
-    assert_eq!(sends::read(config.path(), &path, 50, 5).unwrap(), b"");
-    assert!(sends::read(config.path(), &other.to_string_lossy(), 0, 2).is_err());
+    let id = picked[0].id.clone();
+    assert_eq!(sends::read(config.path(), &id, 2, 3).unwrap(), b"234");
+    assert_eq!(sends::read(config.path(), &id, 8, 100).unwrap(), b"89");
+    assert_eq!(sends::read(config.path(), &id, 50, 5).unwrap(), b"");
 
     // Changed, even to the same length: sealing it again would be unsafe.
     fs::write(&file, b"9876543210").unwrap();
-    File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
-    assert!(sends::read(config.path(), &path, 0, 10).unwrap_err().contains("changed"));
+    later(&file, 5);
+    assert!(sends::read(config.path(), &id, 0, 10).unwrap_err().contains("changed"));
 
-    sends::pick(config.path(), &[file]).unwrap();
-    assert_eq!(sends::read(config.path(), &path, 0, 2).unwrap(), b"98");
-    sends::forget(config.path(), &[path.clone()]).unwrap();
-    assert!(sends::read(config.path(), &path, 0, 2).is_err());
+    // Picked again, it's a new pick: an upload of what it was still can't read it.
+    let again = sends::pick(config.path(), &[file]).unwrap()[0].id.clone();
+    assert_eq!(sends::read(config.path(), &again, 0, 2).unwrap(), b"98");
+    assert!(sends::read(config.path(), &id, 0, 10).unwrap_err().contains("changed"));
+    sends::forget(config.path(), &[again.clone()]).unwrap();
+    assert!(sends::read(config.path(), &again, 0, 2).is_err());
+}
+
+fn later(file: &Path, secs: u64) {
+    File::options().write(true).open(file).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(secs)).unwrap();
+}
+
+#[test]
+fn a_folder_is_sent_as_one_zip_the_same_from_any_place() {
+    use crate::sends;
+    let config = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("sh010 cömp");
+    fs::create_dir_all(dir.join("beauty")).unwrap();
+    fs::create_dir_all(dir.join("cerno-data/notes")).unwrap();
+    fs::write(dir.join("cerno-data/notes/a.jsonl"), b"private").unwrap();
+    fs::write(dir.join(".DS_Store"), b"x").unwrap();
+    fs::write(dir.join("Thumbs.db"), b"x").unwrap();
+    fs::write(dir.join("empty.txt"), b"").unwrap();
+    for n in 1001..1021u32 {
+        fs::write(dir.join(format!("beauty/sh010.{n}.exr")), (0..3000 + n).map(|i| (i.wrapping_mul(n) >> 3) as u8).collect::<Vec<_>>()).unwrap();
+    }
+    let p = sends::pick_folders(config.path(), &[dir.clone()]).unwrap().remove(0);
+    assert_eq!((p.name.as_str(), p.files), ("sh010 cömp.zip", Some(21)));
+
+    let whole = sends::read(config.path(), &p.id, 0, u64::MAX).unwrap();
+    assert_eq!(whole.len() as u64, p.size);
+    // Read back to front and in odd pieces by one that knows no checksums yet, as an upload does after a restart.
+    let fresh = tempfile::tempdir().unwrap();
+    assert_eq!(sends::pick_folders(fresh.path(), &[dir.clone()]).unwrap()[0].id, p.id);
+    for step in [777u64, 5000] {
+        let mut at = whole.len() as u64 / step * step;
+        loop {
+            let got = sends::read(fresh.path(), &p.id, at, step).unwrap();
+            assert_eq!(got, whole[at as usize..(at + step).min(p.size) as usize]);
+            if at == 0 {
+                break;
+            }
+            at -= step;
+        }
+    }
+    let zip = home.path().join("out.zip");
+    fs::write(&zip, &whole).unwrap();
+    // Read by someone else's zip reader, where there is one.
+    if let Ok(o) = std::process::Command::new("python3").args(["-I", "-c", PY_ZIP]).arg(&zip).output() {
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let said = String::from_utf8_lossy(&o.stdout).into_owned();
+        assert!(said.starts_with("21 None sh010 c\\xf6mp/beauty/sh010.1001.exr 4001"), "{said}");
+    }
+
+    // One frame rendered again: what's left of the upload stops.
+    fs::write(dir.join("beauty/sh010.1010.exr"), vec![7u8; 4010]).unwrap();
+    later(&dir.join("beauty/sh010.1010.exr"), 5);
+    assert!(sends::read(config.path(), &p.id, 0, p.size).unwrap_err().contains("sh010.1010.exr changed"));
+    sends::forget(config.path(), &[p.id.clone()]).unwrap();
+    assert_eq!(fs::read_dir(config.path().join("sends")).unwrap().count(), 0);
+}
+
+const PY_ZIP: &str = "import sys,zipfile
+z=zipfile.ZipFile(sys.argv[1]); i=z.infolist()
+print(len(i), z.testzip(), ascii(i[0].filename)[1:-1], i[0].file_size)";
+
+/// Writes a folder's zip out, to try real unzip tools on big ones:
+/// `BUNDLE_IN=<folder> BUNDLE_OUT=<zip> cargo test write_a_bundle -- --ignored`
+#[test]
+#[ignore]
+fn write_a_bundle() {
+    use crate::sends;
+    use std::io::Write;
+    let config = tempfile::tempdir().unwrap();
+    let p = sends::pick_folders(config.path(), &[std::env::var("BUNDLE_IN").unwrap().into()]).unwrap().remove(0);
+    let mut out = File::create(std::env::var("BUNDLE_OUT").unwrap()).unwrap();
+    for at in (0..p.size).step_by(31 << 20) {
+        out.write_all(&sends::read(config.path(), &p.id, at, 31 << 20).unwrap()).unwrap();
+    }
 }

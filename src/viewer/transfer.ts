@@ -10,9 +10,9 @@ import { PART_CHUNKS } from "../lib/delivery.js";
 export interface Store {
   /** One byte per chunk: 1 when it's here. Kept with the file. */
   have: Uint8Array;
-  write(at: number, bytes: Uint8Array): void;
+  write(at: number, bytes: Uint8Array): void | Promise<void>;
   /** Make what was written, and then `have`, safe on disk. */
-  commit(): void;
+  commit(): void | Promise<void>;
 }
 
 export interface TransferHooks {
@@ -169,14 +169,14 @@ export async function transfer(url: string, key: Uint8Array, name: string, size:
           }
           all.signal.throwIfAborted();
           try {
-            store.write(i * l.chunk, plain);
+            await store.write(i * l.chunk, plain);
             store.have[i] = 1;
             if (++fresh >= COMMIT_EVERY) {
               fresh = 0;
-              store.commit();
+              await store.commit();
             }
           } catch (e) {
-            throw new StoreTrouble(e);
+            throw e instanceof StoreTrouble ? e : new StoreTrouble(e);
           }
           count += 1;
           done += plain.length;
@@ -201,7 +201,7 @@ export async function transfer(url: string, key: Uint8Array, name: string, size:
     throw e;
   } finally {
     try {
-      store.commit();
+      await store.commit();
     } catch {
       // the pieces not marked are asked for again next time
     }
@@ -213,7 +213,10 @@ export class Damaged extends Error {}
 
 /** The browser couldn't keep a piece: nearly always a full disk. */
 export class StoreTrouble extends Error {
-  constructor(readonly why: unknown) {
-    super("Your browser ran out of room to keep the download. Free up some space, then carry on: what's here so far stays.");
+  constructor(
+    readonly why: unknown,
+    message = "Your browser ran out of room to keep the download. Free up some space, then carry on: what's here so far stays."
+  ) {
+    super(message);
   }
 }

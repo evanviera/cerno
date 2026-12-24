@@ -52,7 +52,8 @@ export interface ShareRecord {
 
 /** Workers take request bodies up to 100 MB, so the app uploads big files in parts. */
 export const PART_BYTES = 32 * 1024 ** 2;
-export const MAX_PARTS = Math.ceil(MAX_SHARE_BYTES / PART_BYTES);
+/** A delivery's parts are 31 MB (src/lib/delivery.ts), a review link's 32. */
+export const MAX_PARTS = Math.ceil(MAX_SHARE_BYTES / (31 * 1024 ** 2)) + 1;
 
 export interface ShareStore {
   get(id: string): Promise<ShareRecord | null>;

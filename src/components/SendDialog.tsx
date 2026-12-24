@@ -3,7 +3,7 @@ import type { Backend } from "../ipc";
 import type { AppConfig, PickedFile } from "../types";
 import type { Account } from "../lib/account";
 import type { Delivery, Sender, SenderState } from "../lib/sender";
-import { cantSend, plainUrl } from "../lib/delivery.js";
+import { cantSend, plainUrl, shownName } from "../lib/delivery.js";
 import { serviceUrl } from "../lib/live.js";
 import { etaLabel, fileSize } from "../lib/reviewable.js";
 import { Dialog } from "./Dialog.js";
@@ -32,6 +32,8 @@ export function SendDialog({ backend, sender, state, config, root, onConfig, onC
   const [password, setPassword] = useState("");
   const [plain, setPlain] = useState(false);
   const [limits, setLimits] = useState<{ signIn: boolean; most: number }>({ signIn: false, most: 20 * GB });
+  /** Choosing a folder, and looking through what's in it. */
+  const [looking, setLooking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -44,19 +46,22 @@ export function SendDialog({ backend, sender, state, config, root, onConfig, onC
       .catch(() => setLimits((l) => ({ ...l, signIn: true })));
   }, [sender, service]);
 
-  const pick = async () => {
+  const pick = async (folder: boolean) => {
     setError(null);
+    setLooking(folder);
     try {
-      const got = await backend.pickFiles(root);
+      const got = await (folder ? backend.pickFolders(root) : backend.pickFiles(root));
       setFiles((f) => [...f.filter((x) => !got.some((g) => g.path === x.path)), ...got]);
     } catch (e) {
       setError(String(e));
+    } finally {
+      setLooking(false);
     }
   };
   const total = files.reduce((t, f) => t + f.size, 0);
   const wont = cantSend(files, limits.most);
   const offline = files.filter((f) => !f.local).length;
-  const name = title.trim() || (files.length === 1 ? files[0].name : `${files.length} files`);
+  const name = title.trim() || (files.length === 1 ? shownName(files[0].name, files[0].files) : `${files.length} ${files.some((f) => f.files !== undefined) ? "items" : "files"}`);
 
   const send = async () => {
     setBusy(true);
@@ -92,10 +97,15 @@ export function SendDialog({ backend, sender, state, config, root, onConfig, onC
         <div className="share-form">
           {!files.length ? (
             <>
-              <p className="muted">Give a client a link to download files, like a finished master. There's nothing to review. If their download is interrupted, it carries on where it stopped.</p>
-              <button className={`btn ${state.list.length ? "" : "is-primary"}`} data-testid="pick-files" onClick={() => void pick()}>
-                Choose files…
-              </button>
+              <p className="muted">Give a client a link to download files, like a finished master or a folder of frames. There's nothing to review. If their download is interrupted, it carries on where it stopped.</p>
+              <div className="send-pick">
+                <button className={`btn ${state.list.length ? "" : "is-primary"}`} data-testid="pick-files" onClick={() => void pick(false)}>
+                  Choose files…
+                </button>
+                <button className="btn" data-testid="pick-folder" disabled={looking} onClick={() => void pick(true)}>
+                  {looking ? "Looking inside…" : "Choose a folder…"}
+                </button>
+              </div>
             </>
           ) : (
             <>
@@ -103,17 +113,22 @@ export function SendDialog({ backend, sender, state, config, root, onConfig, onC
                 {files.map((f) => (
                   <div key={f.path} className="share-row">
                     <span className="share-title" title={f.path}>
-                      {f.name}
+                      {shownName(f.name, f.files)}
                     </span>
-                    <span className="faint">{fileSize(f.size)}</span>
+                    <span className="faint">{f.files === undefined ? fileSize(f.size) : `${f.files.toLocaleString()} ${f.files === 1 ? "file" : "files"}, ${fileSize(f.size)}`}</span>
                     <button className="link" onClick={() => setFiles((all) => all.filter((x) => x !== f))}>
                       Remove
                     </button>
                   </div>
                 ))}
-                <button className="link" onClick={() => void pick()}>
-                  Add more…
-                </button>
+                <div className="send-pick">
+                  <button className="link" onClick={() => void pick(false)}>
+                    Add files…
+                  </button>
+                  <button className="link" data-testid="add-folder" disabled={looking} onClick={() => void pick(true)}>
+                    {looking ? "Looking inside…" : "Add a folder…"}
+                  </button>
+                </div>
               </div>
               <label className="field-label">Title the client sees</label>
               <input className="field" value={title} placeholder={name} onChange={(e) => setTitle(e.target.value)} />
@@ -142,7 +157,7 @@ export function SendDialog({ backend, sender, state, config, root, onConfig, onC
                 {plain
                   ? "Also makes a plain link that download managers can use. The files aren't sealed: they can be read on the service until the link ends, by anyone with the link."
                   : "Files are sealed before they leave this computer, so only someone with the link can open them."}{" "}
-                {offline > 0 && `${offline === 1 ? "One file is" : `${offline} files are`} online only and downloads here first.`}
+                {offline > 0 && "Some of this is online only, and downloads here first."}
               </p>
               {wont && <p className="error">{wont}</p>}
               <div className="dialog-actions">
@@ -166,7 +181,7 @@ export function SendDialog({ backend, sender, state, config, root, onConfig, onC
             return (
               <div key={d.id} className="sent" data-testid="sent" data-state={d.state}>
                 <div className="share-row">
-                  <span className="share-title" title={d.files.map((f) => f.name).join("\n")}>
+                  <span className="share-title" title={d.files.map((f) => shownName(f.name, f.folder)).join("\n")}>
                     {d.title}
                   </span>
                   {d.state === "ready" && (

@@ -72,10 +72,12 @@ export interface Backend {
   writeInto(dir: string, name: string, bytes: Uint8Array): Promise<string>;
   /** Files to send to a client, picked by the person from anywhere on this computer. */
   pickFiles(root: string | null): Promise<PickedFile[]>;
+  /** Folders to send. Each reads as one zip. */
+  pickFolders(root: string | null): Promise<PickedFile[]>;
   /** Bytes of a picked file. Fails if it changed since it was picked (its size or date). */
-  readPicked(path: string, offset: number, length: number): Promise<Uint8Array>;
+  readPicked(id: string, offset: number, length: number): Promise<Uint8Array>;
   /** Done with these: they can't be read any more. */
-  forgetPicked(paths: string[]): Promise<void>;
+  forgetPicked(ids: string[]): Promise<void>;
   /** Forme pairing: another app's card on this computer. */
   pairingCard(app: string): Promise<string | null>;
   writePairingCard(text: string): Promise<void>;
@@ -139,8 +141,9 @@ async function tauriBackend(): Promise<Backend> {
     saveAs: (name, bytes) => invoke("save_as", bytes, { headers: { "x-name": encodeURIComponent(name) } }),
     writeInto: (dir, name, bytes) => invoke("write_into", bytes, { headers: { "x-dir": encodeURIComponent(dir), "x-name": encodeURIComponent(name) } }),
     pickFiles: (root) => invoke("pick_files", { root }),
-    readPicked: async (path, offset, length) => new Uint8Array(await invoke<ArrayBuffer>("read_picked", { path, offset, length })),
-    forgetPicked: (paths) => invoke("forget_picked", { paths }),
+    pickFolders: (root) => invoke("pick_folders", { root }),
+    readPicked: async (id, offset, length) => new Uint8Array(await invoke<ArrayBuffer>("read_picked", { id, offset, length })),
+    forgetPicked: (ids) => invoke("forget_picked", { ids }),
     pairingCard: (app) => invoke("pairing_card", { app }),
     writePairingCard: (text) => invoke("write_pairing_card", { text }),
     leaveNote: (app, text) => invoke("leave_note", { app, text }),

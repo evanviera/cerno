@@ -10,7 +10,7 @@ import { chunkAt, chunkOpener, openStream, SEAL_HEADER, SEALED_CHUNK, sealedLayo
 const FIRST = SEAL_HEADER + SEALED_CHUNK;
 const TRIES = 5;
 
-class Gone extends Error {}
+export class Gone extends Error {}
 
 /** Sleep that ends early when the read is no longer wanted. */
 const pause = (ms: number, signal?: AbortSignal) =>
