@@ -1,4 +1,5 @@
 import { rangeSource, type ByteSource } from "./player/bytes.js";
+import type { FolderCheck, FolderProject } from "./lib/folders";
 import type { Upgrade } from "./lib/reviewable";
 import type { AppConfig, FileEntry, MediaCheck, MediaKind, ProxyProgress, QueuedJob } from "./types";
 import { mockBackend } from "./lib/mockBackend.js";
@@ -26,6 +27,14 @@ export interface Backend {
   loadConfig(): Promise<AppConfig>;
   saveConfig(config: AppConfig): Promise<void>;
   pickFolder(): Promise<string | null>;
+  /** Is this folder a Cerno project, or is one right above or below it? Writes nothing. */
+  checkFolder(path: string): Promise<FolderCheck>;
+  /** The project at each path, null where the folder isn't here. */
+  recentProjects(paths: string[]): Promise<(FolderProject | null)[]>;
+  /** Rename a project for everyone who shares its folder. */
+  renameProject(path: string, name: string): Promise<FolderProject>;
+  /** Show a project's folder in Finder or Explorer. */
+  revealFolder(path: string): Promise<void>;
   /** Media files under a review folder (skips cerno-data and dot-folders). */
   scan(root: string): Promise<FileEntry[]>;
   /** Content ids, one per item (a file, or a sequence's frames). Never reads online-only files: "" for those. */
@@ -106,6 +115,10 @@ async function tauriBackend(): Promise<Backend> {
     loadConfig: () => invoke("load_config"),
     saveConfig: (config) => invoke("save_config", { config }),
     pickFolder: () => invoke("pick_folder"),
+    checkFolder: (path) => invoke("check_folder", { path }),
+    recentProjects: (paths) => invoke("recent_projects", { paths }),
+    renameProject: (path, name) => invoke("rename_project", { path, name }),
+    revealFolder: (path) => invoke("reveal_folder", { path }),
     scan: (root) => invoke("scan_folder", { root }),
     mediaIds: (root, items) => invoke("media_ids", { root, items: items.map((i) => i.paths) }),
     confirmIds: (root, items, name) => invoke("confirm_ids", { root, items: items.map(({ paths, id }) => ({ paths, id })), name }),

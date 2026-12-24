@@ -1,15 +1,15 @@
 import { useState } from "react";
+import { Projects, type ProjectsProps } from "./Projects.js";
 
-interface Props {
+interface Props extends ProjectsProps {
   name: string;
-  recent: { path: string; name: string }[];
+  /** Why the last project didn't open. */
+  problem: string | null;
   onName: (name: string) => void;
-  onPick: () => void;
-  onOpen: (path: string) => void;
 }
 
 /** Your name (so notes say who wrote them), then the folder of shots to review. */
-export function FirstRun({ name, recent, onName, onPick, onOpen }: Props) {
+export function FirstRun({ name, problem, onName, ...projects }: Props) {
   const [draft, setDraft] = useState(name);
   return (
     <div className="first-run">
@@ -28,23 +28,9 @@ export function FirstRun({ name, recent, onName, onPick, onOpen }: Props) {
           </>
         ) : (
           <>
-            <div className="first-actions">
-              <button className="btn is-primary" data-testid="open-folder" onClick={onPick}>
-                Open a review folder…
-              </button>
-            </div>
-            {recent.length > 0 && (
-              <div className="recent">
-                <div className="field-label">Recent</div>
-                {recent.map((r) => (
-                  <button key={r.path} className="pick-row" onClick={() => onOpen(r.path)}>
-                    <span>{r.name}</span>
-                    <span className="faint">{r.path}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-            <p className="muted small">A good review folder is the one your team already shares on Google Drive or Dropbox. Cerno adds a small cerno-data folder inside it for notes and review copies.</p>
+            {problem && <p className="folder-error" role="alert">{problem}</p>}
+            <Projects {...projects} />
+            <p className="muted small">Joining a team? Ask which folder they review in on Google Drive or Dropbox, or open a Cerno link from a teammate: it says where to look.</p>
           </>
         )}
       </div>

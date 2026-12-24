@@ -1,0 +1,218 @@
+/* Setting up a folder, and the list of projects opened here (SetupSheet,
+   RecentList). The pattern is in forme-brand's README, "Folders as projects". */
+.folder-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background: var(--ui-overlay);
+}
+
+.folder-sheet {
+  display: grid;
+  gap: var(--ui-space-5);
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: var(--ui-space-7);
+  overflow-y: auto;
+  color: var(--ui-text);
+  background: var(--ui-surface-raised);
+  border: 1px solid var(--ui-border-soft);
+  border-radius: var(--ui-radius-lg);
+  box-shadow: var(--ui-shadow);
+}
+
+.folder-sheet h2 {
+  margin: 0;
+  color: var(--ui-text-strong);
+  font-size: var(--ui-text-lg);
+  font-weight: var(--ui-weight-semibold);
+}
+
+.folder-sheet p {
+  margin: 0;
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-base);
+  line-height: 1.45;
+}
+
+.folder-sheet b {
+  color: var(--ui-text-strong);
+  font-weight: var(--ui-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.folder-label {
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-sm);
+}
+
+.folder-found {
+  display: grid;
+  gap: var(--ui-space-3);
+}
+
+.folder-found-row {
+  display: flex;
+  gap: var(--ui-space-5);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--ui-space-4) var(--ui-space-5);
+  background: var(--ui-surface-2);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+}
+
+.folder-found-text {
+  display: grid;
+  min-width: 0;
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-sm);
+}
+
+.folder-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 var(--ui-space-4);
+  color: var(--ui-text-strong);
+  font: inherit;
+  font-size: var(--ui-text-base);
+  background: var(--ui-input);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+}
+
+.folder-input:focus {
+  outline: none;
+  box-shadow: var(--ui-focus);
+}
+
+.folder-sheet .folder-error,
+.folder-error {
+  margin: 0;
+  color: var(--ui-danger);
+  font-size: var(--ui-text-sm);
+}
+
+.folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-4);
+  justify-content: flex-end;
+  margin-top: var(--ui-space-3);
+}
+
+.folder-actions > button {
+  height: 36px;
+}
+
+.recent-projects {
+  width: 100%;
+}
+
+.recent-projects h2 {
+  margin: 0 0 var(--ui-space-4);
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-sm);
+  font-weight: var(--ui-weight-medium);
+}
+
+.recent-projects ul {
+  display: grid;
+  gap: var(--ui-space-1);
+  max-height: 46vh;
+  margin: 0 calc(-1 * var(--ui-space-5));
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.recent-project {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--ui-space-5);
+  width: 100%;
+  height: auto;
+  padding: var(--ui-space-4) var(--ui-space-5);
+  color: var(--ui-text);
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+}
+
+button.recent-project {
+  cursor: pointer;
+}
+
+button.recent-project:hover {
+  background: var(--ui-surface-2);
+}
+
+button.recent-project:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--ui-accent-text);
+}
+
+.recent-project-name {
+  overflow: hidden;
+  color: var(--ui-text-strong);
+  font-size: var(--ui-text-base);
+  font-weight: var(--ui-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-when,
+.recent-place {
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-sm);
+}
+
+.recent-place {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-project.is-missing .recent-project-name {
+  color: var(--ui-text-muted);
+}
+
+.recent-project.is-missing .recent-when {
+  color: var(--ui-text);
+}
+
+.recent-menu {
+  position: fixed;
+  z-index: 70;
+  display: grid;
+  min-width: 180px;
+  padding: var(--ui-space-2);
+  background: var(--ui-surface-raised);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  box-shadow: var(--ui-shadow);
+}
+
+.recent-menu button {
+  height: 30px;
+  padding: 0 var(--ui-space-4);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: var(--ui-text-sm);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+}
+
+.recent-menu button:hover,
+.recent-menu button:focus-visible {
+  outline: none;
+  background: var(--ui-surface-hover);
+}

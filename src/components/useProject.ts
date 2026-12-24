@@ -3,7 +3,7 @@ import type { Backend, ProxyJob } from "../ipc";
 import type { FileEntry, LeftOut, MediaCheck, MediaItem, MediaMeta, ProxyProgress, QueuedJob, Shot } from "../types";
 import type { CernoEvent, EventBody } from "../lib/events";
 import { parseLines, publicKey, signEvent } from "../lib/events.js";
-import { AGENTS_MD, folderName, newProject, parseProject, paths, type ProjectFile } from "../lib/folder.js";
+import { AGENTS_MD, parseProject, paths, type ProjectFile } from "../lib/folder.js";
 import { groupFiles } from "../lib/shots.js";
 import { groupVersions, type Maybe } from "../lib/versions.js";
 import { reduce, type ReviewState } from "../lib/state.js";
@@ -201,7 +201,7 @@ export function useProject(backend: Backend, root: string, secret: string, name:
   const checkOffRef = useRef(checkOff);
   checkOffRef.current = checkOff;
 
-  // Open: project.json (made by the first computer), AGENTS.md, first scan.
+  // Open: project.json (made when the folder was set up), AGENTS.md, first scan.
   useEffect(() => {
     let dead = false;
     setLoading(true);
@@ -211,13 +211,9 @@ export function useProject(backend: Backend, root: string, secret: string, name:
     idCache.current.clear();
     confirmed.current.clear();
     void (async () => {
-      let p = parseProject(await backend.readText(root, paths.project));
-      if (!p) {
-        p = newProject(folderName(root));
-        await backend.writeText(root, paths.project, JSON.stringify(p, null, 2));
-        // If two computers raced, keep whichever landed.
-        p = parseProject(await backend.readText(root, paths.project)) ?? p;
-      }
+      // App checks the folder is set up first; opening one never makes a project.
+      const p = parseProject(await backend.readText(root, paths.project));
+      if (!p) throw new Error("Couldn't read this project's file. Check that the folder is still synced, then open it again.");
       if ((await backend.readText(root, paths.agents)) !== AGENTS_MD) await backend.writeText(root, paths.agents, AGENTS_MD).catch(() => {});
       if (dead) return;
       setFile(p);
@@ -237,7 +233,14 @@ export function useProject(backend: Backend, root: string, secret: string, name:
     let scan = false;
     const stopChange = backend.on("folder-changed", (payload) => {
       const changed = Array.isArray(payload) ? payload.map(String) : [String(payload ?? "")];
-      scan ||= changed.some((p) => !p.startsWith("cerno-data/notes/"));
+      // Someone renamed the project.
+      if (changed.includes(paths.project)) {
+        void backend.readText(root, paths.project).then((t) => {
+          const p = parseProject(t);
+          if (p) setFile((prev) => (prev && prev.id === p.id && prev.name !== p.name ? { ...prev, name: p.name } : prev));
+        }, () => {});
+      }
+      scan ||= changed.some((p) => !p.startsWith("cerno-data/notes/") && p !== paths.project);
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         void (scan ? rescan() : readNotes());

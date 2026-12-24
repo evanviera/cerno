@@ -7,6 +7,7 @@ mod check;
 mod color;
 mod copies;
 mod ffmpeg;
+mod folders;
 mod hash;
 mod ids;
 mod menu;
@@ -92,6 +93,30 @@ fn save_config(state: State<AppState>, config: Value) -> Result<(), String> {
 #[tauri::command]
 async fn pick_folder() -> Result<Option<String>, String> {
     blocking(|| rfd::FileDialog::new().set_title("Choose a review folder").pick_folder().map(|p| p.to_string_lossy().into_owned())).await
+}
+
+/// Is this folder a Cerno project, or is one right above or below it? Reads only.
+#[tauri::command]
+async fn check_folder(path: String) -> Result<folders::FolderCheck, String> {
+    blocking(move || folders::check(&folders::CERNO, Path::new(&path), folders::home().as_deref())).await
+}
+
+#[tauri::command]
+async fn recent_projects(paths: Vec<String>) -> Result<Vec<Option<folders::Project>>, String> {
+    blocking(move || folders::recent(&folders::CERNO, &paths)).await
+}
+
+#[tauri::command]
+async fn rename_project(path: String, name: String) -> Result<folders::Project, String> {
+    blocking(move || folders::rename(&folders::CERNO, Path::new(&path), &name)).await?
+}
+
+#[tauri::command]
+fn reveal_folder(path: String) -> Result<(), String> {
+    if !Path::new(&path).is_dir() {
+        return Err("That folder isn't here.".into());
+    }
+    open::that_detached(path).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -545,6 +570,10 @@ pub fn run() {
             load_config,
             save_config,
             pick_folder,
+            check_folder,
+            recent_projects,
+            rename_project,
+            reveal_folder,
             scan_folder,
             media_ids,
             confirm_ids,
