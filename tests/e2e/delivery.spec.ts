@@ -141,6 +141,9 @@ test("send a folder: it's saved as a folder, across a pause and a closed tab, or
   test.skip(browserName !== "chromium", "only Chrome and Edge can write into a folder");
   await openSend(page, "pick-folder");
   await expect(page.getByTestId("send-dialog")).toContainText("25 files, 39 MB");
+  // The row fills the dialog: name on the left, Remove at the right edge.
+  const [row, remove] = await Promise.all([page.locator(".send-row").boundingBox(), page.locator(".send-row").getByRole("button", { name: "Remove" }).boundingBox()]);
+  expect(Math.abs(row!.x + row!.width - remove!.x - remove!.width)).toBeLessThan(2);
   await page.getByTestId("send").click();
   await expect(sent(page)).toHaveAttribute("data-state", "ready", { timeout: 40_000 });
   await expect(sent(page)).toContainText("sh010_comp");

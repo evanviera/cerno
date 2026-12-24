@@ -289,6 +289,26 @@
   pointer-events: none;
 }
 
+/* Send files: a file, or something sent. */
+.send-row {
+  display: flex;
+  gap: var(--ui-space-5);
+  align-items: center;
+  height: 32px;
+  font-size: var(--ui-text-sm);
+}
+
+.send-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.send-row .faint {
+  font-size: var(--ui-text-xs);
+}
+
 /* Send files: choosing files or a folder. */
 .send-pick {
   display: flex;

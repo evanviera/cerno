@@ -111,8 +111,8 @@ export function SendDialog({ backend, sender, state, config, root, onConfig, onC
             <>
               <div className="send-files">
                 {files.map((f) => (
-                  <div key={f.path} className="share-row">
-                    <span className="share-title" title={f.path}>
+                  <div key={f.path} className="send-row">
+                    <span className="send-name" title={f.path}>
                       {shownName(f.name, f.files)}
                     </span>
                     <span className="faint">{f.files === undefined ? fileSize(f.size) : `${f.files.toLocaleString()} ${f.files === 1 ? "file" : "files"}, ${fileSize(f.size)}`}</span>
@@ -180,8 +180,8 @@ export function SendDialog({ backend, sender, state, config, root, onConfig, onC
             const now = state.now?.id === d.id ? state.now : null;
             return (
               <div key={d.id} className="sent" data-testid="sent" data-state={d.state}>
-                <div className="share-row">
-                  <span className="share-title" title={d.files.map((f) => shownName(f.name, f.folder)).join("\n")}>
+                <div className="send-row">
+                  <span className="send-name" title={d.files.map((f) => shownName(f.name, f.folder)).join("\n")}>
                     {d.title}
                   </span>
                   {d.state === "ready" && (
@@ -211,8 +211,8 @@ export function SendDialog({ backend, sender, state, config, root, onConfig, onC
                   d.files.map((f, n) => {
                     const url = plainUrl(d.service, d.id, n, f.name);
                     return (
-                      <div key={n} className="share-row is-sub">
-                        <span className="share-title faint">Plain link: {f.name}</span>
+                      <div key={n} className="send-row is-sub">
+                        <span className="send-name faint">Plain link: {f.name}</span>
                         <button className="link" data-testid="copy-plain" data-url={url} onClick={() => void copy(url)}>
                           {copied === url ? "Copied" : "Copy"}
                         </button>
