@@ -32,11 +32,13 @@ import type { ShareInfo } from "../lib/events";
 import { serviceUrl, sessionItems } from "../lib/live.js";
 import { SessionControls } from "./SessionControls.js";
 import { ShareDialog } from "./ShareDialog.js";
+import { ClientLinks } from "./ClientLinks.js";
 import { useShares } from "./useShares.js";
 import { useSuite, SuitePicker } from "./SuiteActions.js";
 import { MoreMenu } from "./MoreMenu.js";
 import { ViewControls } from "./ViewControls.js";
 import { useView } from "./useView.js";
+import { useWave } from "./useWave.js";
 
 interface Props {
   backend: Backend;
@@ -62,7 +64,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const [activeNote, setActiveNote] = useState<string | null>(null);
   const [compare, setCompare] = useState<{ mode: CompareMode; other: string; split: number; opacity: number; offset: number } | null>(null);
   const [pstate, setPstate] = useState<PlayerState | null>(null);
-  const [dialog, setDialog] = useState<null | "list" | "share">(null);
+  const [dialog, setDialog] = useState<null | "list" | "share" | "links">(null);
   const [toast, setToast] = useState<string | null>(null);
   const [liveLink, setLiveLink] = useState<ShareInfo | null>(null);
   const notesRef = useRef<NotesPanelHandle>(null);
@@ -117,16 +119,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   useEffect(() => backend.onFullscreen((on) => !on && markFull(false)), [backend, markFull]);
 
   // The sound's waveform under the timeline.
-  const [wave, setWave] = useState<Uint8Array | null>(null);
-  useEffect(() => {
-    setWave(null);
-    if (!prefs.waveform || !item?.id || !meta?.wave) return;
-    let dead = false;
-    void backend.readMedia(root, item.id, "wave.bin").then((b) => !dead && b && setWave(new Uint8Array(b)), () => {});
-    return () => {
-      dead = true;
-    };
-  }, [backend, root, item?.id, meta?.wave, prefs.waveform]);
+  const wave = useWave(backend, root, prefs.waveform && meta?.wave ? item?.id || null : null);
 
   // Playing the list through: at the end of one item, the next one plays.
   const autoPlay = useRef(false);
@@ -462,6 +455,11 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
                 <button className="btn" data-testid="share" onClick={() => setDialog("share")}>
                   {shares.job && !shares.job.made && !shares.job.error ? `Sharing ${Math.round(shares.job.p * 100)}%` : "Share"}
                 </button>
+                {state.links.length > 0 && (
+                  <button className="btn" data-testid="links" title="Links sent to clients" onClick={() => setDialog("links")}>
+                    Client links
+                  </button>
+                )}
                 <MoreMenu
                   backend={backend}
                   root={root}
@@ -591,7 +589,20 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           onClose={() => setDialog(null)}
           flash={flash}
           onLive={linkSessions.start}
+          onLinks={() => setDialog("links")}
           onPost={backend.native ? suite.postShare : undefined}
+        />
+      )}
+      {dialog === "links" && (
+        <ClientLinks
+          project={project}
+          shares={shares}
+          sessions={linkSessions}
+          poster={poster}
+          onOpen={(s, v) => (pick(s, v), setPrefs({ showNotes: true }), setDialog(null))}
+          onNew={() => setDialog("share")}
+          onClose={() => setDialog(null)}
+          flash={flash}
         />
       )}
       {prefs.showList && <Resizer side="list" width={prefs.listWidth} def={PANEL.list.def} min={PANEL.list.min} max={Math.min(PANEL.list.max, winW - (prefs.showNotes ? prefs.notesWidth : 0) - STAGE_MIN)} onWidth={(w) => setPrefs({ listWidth: w })} />}

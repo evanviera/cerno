@@ -113,6 +113,8 @@ Base URL `https://review.forme.md` (`service/`). Everything is JSON except files
 | `GET /api/shares/<id>/files/<name>` | anyone | the sealed file, or the part of it a `Range` header asks for (206, 416 past the end) |
 | `POST /api/shares/<id>/notes` | anyone | `{ box }`, one sealed event, up to 64 KB and 2000 per link. With the owner's token it's marked `team`. |
 | `GET /api/shares/<id>/notes?after=<seq>` | anyone | `{ notes: [{ seq, box, team? }] }` |
+| `POST /api/shares/<id>/opens` | anyone | a client's browser opened the link (once per 30 minutes; after the password, if it has one) |
+| `GET /api/shares/<id>/opens` | the project's team, or the owner | `{ opens: { count, last, partial? } }`, with `team` or the owner's token as the Bearer. `null`: the link is from before openings were counted; `partial`: counting began after it was made. Nothing is kept about who opened it. |
 | `DELETE /api/shares/<id>` | owner | deletes the link, its files and notes now |
 | `GET /live/<room>` | anyone | WebSocket: every sealed message is forwarded to the room's other sockets; nothing is kept; up to 64 people |
 | `GET /s/<id>` | anyone | the client viewer page |

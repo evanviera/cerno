@@ -3,7 +3,7 @@
 The one hosted piece of Cerno, at **review.forme.md**. It never sees the work: files and notes arrive sealed, and the key lives only in each link's `#fragment`.
 
 - `/live/<room>`: live sessions. One Durable Object per room forwards sealed messages between the people in it and keeps nothing (WebSocket hibernation, so idle rooms cost nothing).
-- `/api/shares/...`: client links. One Durable Object per link holds its record and sealed notes. Files go in R2 under `<link id>/<file>/<part>`. Each link deletes itself with an alarm when it expires, or a day after its upload stopped halfway. Files are served by byte range, so a client's browser plays a feature while it downloads.
+- `/api/shares/...`: client links. One Durable Object per link holds its record, its sealed notes, and how often it was opened (a count and the last time, nothing about who). Files go in R2 under `<link id>/<file>/<part>`. Each link deletes itself with an alarm when it expires, or a day after its upload stopped halfway. Files are served by byte range, so a client's browser plays a feature while it downloads.
 - Storage: one `Ledger` Durable Object per project and per person adds up what their links hold and refuses a new one past the cap (`TEAM_CAP_GB` in `wrangler.toml`).
 - `/s/<id>`: the client viewer page, served from `../dist-viewer` (built by `npm run build:viewer`).
 - Sign-in: making a link needs an attestation from the Forme account service (Atrium's email-code sign-in at `ACCOUNTS_URL`). The Worker fetches that service's public key from `/auth/key`. A Worker can fetch another Worker on the same zone because the relay runs on a Custom Domain.

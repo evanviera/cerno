@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Held, NoteBox, Piece, ShareRecord, ShareStore } from "./core";
-import { accountsOf, handleApi, heldBytes, hold, MAX_LIVE_MSG, MAX_NOTES, ROOM, UNFINISHED_MS, viewerPage } from "./core.js";
+import { accountsOf, handleApi, heldBytes, hold, MAX_LIVE_MSG, MAX_NOTES, opened, ROOM, UNFINISHED_MS, viewerPage } from "./core.js";
 
 // Cerno's review service on Cloudflare (review.forme.md):
 //   /live/<room>  live sessions: one Durable Object per room, WebSocket hibernation, nothing kept
@@ -100,7 +100,8 @@ function store(env: Env): ShareStore {
     used: (account) => ledger(env, account).used(),
     remove: (id) => box(env, id).destroy(),
     addNote: (id, b, team) => box(env, id).addNote(b, team),
-    notes: (id, after) => box(env, id).notes(after)
+    notes: (id, after) => box(env, id).notes(after),
+    addOpen: (id) => box(env, id).addOpen()
   };
 }
 
@@ -117,7 +118,8 @@ export default {
       try {
         key = await accountKey(env);
       } catch {
-        if (request.method === "POST" && url.pathname === "/api/shares") return Response.json({ error: "Sign-in is down for a moment. Try again soon." }, { status: 503, headers: { "access-control-allow-origin": "*" } });
+        if (request.method === "POST" && url.pathname === "/api/shares")
+          return Response.json({ error: "Sign-in is down for a moment. Try again soon." }, { status: 503, headers: { "access-control-allow-origin": "*" } });
       }
       const gb = Number(env.TEAM_CAP_GB);
       return handleApi(request, store(env), { accountsKey: key, teamCap: gb > 0 ? gb * 1024 ** 3 : undefined });
@@ -126,7 +128,8 @@ export default {
       const page = await env.ASSETS.fetch(new Request(new URL("/viewer.html", url)));
       return viewerPage(await page.text());
     }
-    if (url.pathname === "/") return new Response("Cerno review service. It forwards sealed live messages and holds sealed review links until they expire.\n", { headers: { "content-type": "text/plain" } });
+    if (url.pathname === "/")
+      return new Response("Cerno review service. It forwards sealed live messages and holds sealed review links until they expire.\n", { headers: { "content-type": "text/plain" } });
     return env.ASSETS.fetch(request);
   }
 };
@@ -191,6 +194,11 @@ export class ShareBox extends DurableObject<Env> {
     sizes[part] = size;
     await this.ctx.storage.put("rec", { ...rec, files: { ...rec.files, [name]: sizes } });
     if (!rec.ready) await this.ctx.storage.setAlarm(Math.min(rec.expires, Date.now() + UNFINISHED_MS));
+  }
+
+  async addOpen(): Promise<void> {
+    const rec = await this.get();
+    if (rec) await this.ctx.storage.put("rec", { ...rec, opens: opened(rec.opens, Date.now()) });
   }
 
   async addNote(b: string, team: boolean): Promise<number | null> {

@@ -65,6 +65,9 @@ export function parseShareUrl(href: string): { id: string; key: string } | null 
   return m ? { id: m[1], key: m[2] } : null;
 }
 
+/** The service no longer has this link: it expired or was taken down. */
+export class Gone extends Error {}
+
 /** Worth trying again: the network or the service had a moment. */
 export class Hiccup extends Error {}
 
@@ -80,8 +83,8 @@ async function call<T>(service: string, path: string, init: RequestInit = {}): P
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Hiccup(data.error ?? `The review service had a problem (${res.status}). Try again in a moment.`);
   }
-  if (res.status === 410) throw new Error("This link has expired.");
-  if (res.status === 404) throw new Error("This link doesn't exist (or was taken down).");
+  if (res.status === 410) throw new Gone("This link has expired.");
+  if (res.status === 404) throw new Gone("This link doesn't exist (or was taken down).");
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error(data.error ?? `Something went wrong (${res.status}).`);
   return data;
@@ -101,7 +104,12 @@ export async function linkStorage(service: string, liveKey: string, account: Acc
   return r && typeof r.used === "number" && typeof r.cap === "number" ? { used: r.used, cap: r.cap } : null;
 }
 
-export async function createShare(service: string, body: { id: string; expires: number; downloads: boolean; password: boolean; size: number; team?: string }, account: Account | null, secret: string): Promise<{ token: string }> {
+export async function createShare(
+  service: string,
+  body: { id: string; expires: number; downloads: boolean; password: boolean; size: number; team?: string },
+  account: Account | null,
+  secret: string
+): Promise<{ token: string }> {
   const at = Date.now();
   const device = publicKey(secret);
   const sig = signText(`cerno-share:${body.id}:${body.expires}:${body.size}`, at, secret);
@@ -118,7 +126,12 @@ async function putPart(service: string, id: string, token: string, name: string,
   for (let attempt = 0; ; attempt += 1) {
     signal?.throwIfAborted();
     try {
-      await call(service, `/api/shares/${id}/files/${encodeURIComponent(name)}?part=${part}`, { method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" }, body: body.slice() as BodyInit, signal });
+      await call(service, `/api/shares/${id}/files/${encodeURIComponent(name)}?part=${part}`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" },
+        body: body.slice() as BodyInit,
+        signal
+      });
       return;
     } catch (e) {
       if (attempt >= TRIES - 1 || !(e instanceof Hiccup)) throw e;
@@ -128,7 +141,15 @@ async function putPart(service: string, id: string, token: string, name: string,
 }
 
 /** Upload a file that arrives in pieces of PART_BYTES (the last may be shorter). */
-export async function uploadParts(service: string, id: string, token: string, name: string, pieces: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, onPart?: (bytes: number) => void, signal?: AbortSignal): Promise<void> {
+export async function uploadParts(
+  service: string,
+  id: string,
+  token: string,
+  name: string,
+  pieces: AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
+  onPart?: (bytes: number) => void,
+  signal?: AbortSignal
+): Promise<void> {
   let part = 0;
   for await (const body of pieces) {
     await putPart(service, id, token, name, part, body, signal);
@@ -153,6 +174,25 @@ export async function deleteShare(service: string, id: string, token: string): P
 
 export function shareInfo(service: string, id: string): Promise<ShareInfoPublic> {
   return call(service, `/api/shares/${id}`);
+}
+
+/** A client's browser opened the link. Reported once per visit (viewer/useShareLink), with nothing about who. */
+export async function reportOpen(service: string, id: string): Promise<void> {
+  await call(service, `/api/shares/${id}/opens`, { method: "POST" });
+}
+
+export interface Opens {
+  count: number;
+  /** 0: never. */
+  last: number;
+  /** Counting began after the link was made. */
+  partial?: true;
+}
+
+/** How often a link of this project was opened. `null`: it was made before that was counted. */
+export async function linkOpens(service: string, id: string, liveKey: string): Promise<Opens | null> {
+  const r = await call<{ opens?: Opens | null }>(service, `/api/shares/${id}/opens`, { headers: { authorization: `Bearer ${teamOf(liveKey)}` } });
+  return r.opens ?? null;
 }
 
 /** Download a sealed file as it is. */
