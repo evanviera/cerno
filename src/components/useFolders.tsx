@@ -143,7 +143,7 @@ export function useFolders(backend: Backend | null, config: AppConfig | null, sa
       {projects && backend && config && (
         <Dialog title="Projects" onClose={() => setProjects(false)} testId="projects">
           {problem && <p className="folder-error" role="alert">{problem}</p>}
-          <Projects backend={backend} recent={config.recent} onPick={() => void pick()} onOpen={(p) => (p === root ? setProjects(false) : void open(p))} onRecent={(recent) => saveConfig({ ...config, recent })} />
+          <Projects backend={backend} recent={config.recent} current={root} onPick={() => void pick()} onOpen={(p) => (p === root ? setProjects(false) : void open(p))} onRecent={(recent) => saveConfig({ ...config, recent })} />
         </Dialog>
       )}
       {lost && (

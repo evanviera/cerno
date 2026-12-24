@@ -107,6 +107,35 @@
   height: 36px;
 }
 
+/* Switching project (SwitchSheet): the same sheet, with the list in it. */
+.folder-switch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.folder-close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--ui-text-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+}
+
+.folder-close:hover {
+  color: var(--ui-text-strong);
+  background: var(--ui-surface-hover);
+}
+
+.folder-switch-open {
+  justify-self: start;
+}
+
 .recent-projects {
   width: 100%;
 }
@@ -147,8 +176,45 @@ button.recent-project {
   cursor: pointer;
 }
 
-button.recent-project:hover {
+/* A row and its Rename button, side by side: neither sits inside the other. */
+.recent-row {
+  display: flex;
+  align-items: stretch;
+  border-radius: var(--ui-radius-sm);
+}
+
+.recent-row > .recent-project {
+  flex: 1;
+  min-width: 0;
+}
+
+.recent-row:hover,
+.recent-row.is-current {
   background: var(--ui-surface-2);
+}
+
+.recent-rename {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: auto;
+  padding: 0;
+  color: var(--ui-text-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+}
+
+.recent-rename:hover {
+  color: var(--ui-text-strong);
+  background: var(--ui-surface-hover);
+}
+
+.recent-rename:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--ui-accent-text);
 }
 
 button.recent-project:focus-visible {
@@ -176,6 +242,10 @@ button.recent-project:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.recent-hint {
+  white-space: normal;
 }
 
 .recent-project.is-missing .recent-project-name {

@@ -5,6 +5,8 @@ import { RecentList } from "./RecentList.js";
 export interface ProjectsProps {
   backend: Backend;
   recent: RecentProject[];
+  /** The open project's folder. */
+  current?: string | null;
   onPick: () => void;
   onOpen: (path: string) => void;
   onRecent: (recent: RecentProject[]) => void;
@@ -12,7 +14,7 @@ export interface ProjectsProps {
 
 /** The projects opened on this computer, and a way to open another folder:
  *  on the first screen, and in the Projects dialog. */
-export function Projects({ backend, recent, onPick, onOpen, onRecent }: ProjectsProps) {
+export function Projects({ backend, recent, current, onPick, onOpen, onRecent }: ProjectsProps) {
   return (
     <>
       <div className="first-actions">
@@ -23,6 +25,7 @@ export function Projects({ backend, recent, onPick, onOpen, onRecent }: Projects
       <RecentList
         title="Recent projects"
         recent={recent}
+        current={current}
         look={(paths) => backend.recentProjects(paths)}
         onOpen={onOpen}
         onLocate={onPick}
