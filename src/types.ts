@@ -1,3 +1,4 @@
+import type { RecentProject } from "./lib/folders";
 // Shared shapes. Folder format: docs/format.md (and AGENTS_MD in lib/folder.ts).
 
 /** A media file (or image sequence) found in the review folder. Paths are relative to the folder. */
@@ -146,7 +147,7 @@ export interface Stroke {
 export interface AppConfig {
   name: string;
   /** Review folders opened on this computer, most recent first. */
-  recent: { path: string; name: string }[];
+  recent: RecentProject[];
   /** Email-code sign-in for share links (lib/account). */
   account?: { email: string; att: unknown; relayKey: string } | null;
   serviceUrl?: string;

@@ -76,7 +76,7 @@ export function MoreMenu({ backend, root, project, item, shot, list, frame, note
           )}
           <div className="menu-sep" />
           <button className="menu-item" onClick={() => (onOpenFolder(), close())}>
-            Open another folder…
+            Projects…
           </button>
           <button className="menu-item" onClick={() => (onKeys(), close())}>
             Keyboard shortcuts <kbd>{hint("help")}</kbd>

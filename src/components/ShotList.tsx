@@ -12,6 +12,8 @@ import { LeftOutList, MaybeAsk, PrepBar, PrepHeader, prepOf, ShotName } from "./
 
 interface Props {
   title: string;
+  /** The other projects opened here. */
+  onProjects: () => void;
   shots: Shot[];
   state: ReviewState;
   progress: Record<string, ProxyProgress>;
@@ -55,6 +57,7 @@ function typeOf(item: MediaItem): string {
 /** Memoized: the screen re-renders with every frame while playing or dragging, the list only when its own props change. */
 export const ShotList = memo(function ShotList({
   title,
+  onProjects,
   shots,
   state,
   progress,
@@ -116,9 +119,12 @@ export const ShotList = memo(function ShotList({
   return (
     <nav className="shot-list" data-testid="shot-list">
       <header className="side-head">
-        <span className="side-title" title={title}>
-          {title}
-        </span>
+        <button className="side-title" title={`${title}. Switch projects`} data-testid="project-name" onClick={onProjects}>
+          <span>{title}</span>
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+            <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
       </header>
       <div className="side-search">
         <input placeholder="Find a shot" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />

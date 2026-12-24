@@ -7,6 +7,7 @@ import type { Note } from "../lib/state";
 import type { ShareInfo } from "../lib/events";
 import type { Player } from "../player/player";
 import { frameImage } from "../lib/draw.js";
+import { hintFragment } from "../lib/folders.js";
 import { atriumChannels, cernoCard, cernoLink, limnNote, limnTargets, locusBoards, noteName, webLink, type AtriumTarget, type CernoNote, type LimnTarget } from "../lib/pairing.js";
 import { Dialog } from "./Dialog.js";
 
@@ -143,7 +144,7 @@ export function useSuite({ backend, project, config, flash }: { backend: Backend
 
   const copyLink = async (media: string, frame: number) => {
     if (!project.file) return null;
-    await navigator.clipboard.writeText(webLink(project.file.id, media, frame));
+    await navigator.clipboard.writeText(webLink(project.file.id, media, frame, hintFragment(project.file.name, project.root)));
     return "Link copied";
   };
 

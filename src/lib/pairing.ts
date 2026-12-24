@@ -3,6 +3,8 @@
 // each other with small notes. Nothing here leaves the computer, and no app
 // ever gets another's keys.
 
+import { parseHint, type FolderHint } from "./folders.js";
+
 export interface CernoCard {
   app: "cerno";
   format: 1;
@@ -117,9 +119,10 @@ export function cernoLink(project: string, media: string, frame?: number): strin
   return `cerno://open/${project}/${media}${frame !== undefined ? `?frame=${frame}` : ""}`;
 }
 
-/** The same as a web link, for messages, cards and email: forme.md opens the app from it. */
-export function webLink(project: string, media: string, frame?: number): string {
-  return `https://forme.md/open/cerno/${project}/${media}${frame ? `?frame=${frame}` : ""}`;
+/** The same as a web link, for messages, cards and email: forme.md opens the app from it.
+ *  A copied link also carries `hint` (folders.ts hintFragment): what the project is called and where it lives. */
+export function webLink(project: string, media: string, frame?: number, hint = ""): string {
+  return `https://forme.md/open/cerno/${project}/${media}${frame ? `?frame=${frame}` : ""}${hint}`;
 }
 
 /** Where a project is on this computer: folders opened lately, then everything on Cerno's card. */
@@ -132,9 +135,16 @@ export function projectPaths(id: string, cardText: string | null): string[] {
   }
 }
 
-export function parseCernoLink(url: string): { project: string; media: string; frame: number } | null {
-  const m = /^cerno:\/\/open\/(project_[0-9a-f]{16})\/([0-9a-f]{16})(?:\?frame=(\d+))?$/.exec(url.trim());
-  return m ? { project: m[1], media: m[2], frame: Number(m[3] ?? 0) } : null;
+export interface CernoLink {
+  project: string;
+  media: string;
+  frame: number;
+  hint: FolderHint | null;
+}
+
+export function parseCernoLink(url: string): CernoLink | null {
+  const m = /^cerno:\/\/open\/(project_[0-9a-f]{16})\/([0-9a-f]{16})(?:\?frame=(\d+))?(#.*)?$/.exec(url.trim());
+  return m ? { project: m[1], media: m[2], frame: Number(m[3] ?? 0), hint: parseHint(m[4]) } : null;
 }
 
 /** Sortable, unique note file name (without .json). */
