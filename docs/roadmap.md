@@ -48,7 +48,7 @@ Tick items as they land. Design and reasons: `docs/plan.md`.
 - [x] Files sealed (AES-256-GCM) before upload, key in the link's #fragment, optional password
 - [x] Browser viewer at review.forme.md/s/<id>: player, drawing, notes, compare, approve or request changes, optional download
 - [x] Client notes pulled into `notes/client-<share>.jsonl`; team replies pushed back to the link
-- [x] Live sessions with a client
+- [x] Live sessions with a client, whoever starts and open to the team too: the app listens in on its links' rooms and offers to join
 - [x] Deploy the service (R2 bucket, `wrangler deploy` from the Studio, review.forme.md)
 - [x] A per-team storage cap: 50 GB for a project's links together, and for one person's; the Share dialog shows what's used and what a new link needs
 

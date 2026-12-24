@@ -127,7 +127,7 @@ Decoded frame cache and waveform data live in the app's cache directory and can 
 They open `review.forme.md/<id>` (link host open, see 12), type their name once, and see the same viewer, pared down: shot list, player with frame-accurate stepping, drawing, frame-pinned notes, version compare if you included more than one version, and an Approve / Request changes button. No install, no account, no Drive.
 
 ### For us
-In the app: pick a review list or some shots, click Share, choose password, expiry (default 14 days) and whether downloads are allowed, and copy the link. Live sessions work with clients too: you drive, their browser follows.
+In the app: pick a review list or some shots, click Share, choose password, expiry (default 14 days) and whether downloads are allowed, and copy the link. Live sessions work with clients too, whoever starts. A link has its own room, so a client never sees the team's: the app listens in on its links' rooms, says when a client starts a session, and Session asks who can join: the team only, or the team and a client link. A session on a link is open to everyone on the team with the project open, and a running team session can let a link in (everyone in it comes along).
 
 ### How it works
 - **Only proxies leave the folder.** The app uploads `review.mp4`, `scrub.mp4`, posters and the version's notes to Cloudflare **R2** through a small Worker. Originals stay on Drive.

@@ -325,7 +325,7 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
             onCompare={(mode, other) => setCompare(mode && other ? { mode, other, split: compare?.split ?? 0.5, opacity: compare?.opacity ?? 0.5, offset: compare?.offset ?? 0 } : null)}
             actions={
               <>
-                <SessionControls live={live} place="link" />
+                <SessionControls live={live} />
                 {manifest.downloads && (
                   <button className="btn" data-testid="download" disabled={saving !== null} onClick={() => void download()}>
                     {saving === null ? "Download" : `Downloading ${Math.round(saving * 100)}%`}

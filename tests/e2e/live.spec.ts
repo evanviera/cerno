@@ -64,3 +64,115 @@ test("a drawing in progress shows for everyone, and an undo takes it away", asyn
   // Saved: it's a note now, not a drawing in progress.
   await expect(strokes).toHaveCount(0);
 });
+
+/** Evan with a client link made, and Dana with it open in a browser. */
+async function withClient(browser: Browser) {
+  const team = await openAs(browser, "Evan");
+  await pickShot(team, "sh010_anim");
+  await team.getByTestId("share").click();
+  await team.getByTestId("make-link").click();
+  const url = await team.getByTestId("share-url").inputValue({ timeout: 60_000 });
+  await team.keyboard.press("Escape");
+  const client = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  await client.goto(url);
+  await client.getByTestId("client-name").fill("Dana");
+  await client.getByTestId("client-name").press("Enter");
+  await expect(client.getByTestId("frame-canvas")).toHaveAttribute("data-ready", "yes", { timeout: 30_000 });
+  return { team, client };
+}
+
+const frameOf = async (page: Page) => Number((await page.getByTestId("frame-number").textContent())!.split("/")[0]);
+
+test("both sides press Session: the team is asked over to the client's", async ({ browser }) => {
+  const { team, client } = await withClient(browser);
+  await team.getByTestId("session").click();
+  await team.getByTestId("start-session").click();
+  await expect(team.getByTestId("live-banner")).toContainText("You're leading");
+  await client.getByTestId("session").click();
+  await client.getByTestId("start-session").click();
+
+  await expect(team.getByTestId("link-invite")).toContainText("Dana started a session", { timeout: 15_000 });
+  await team.getByTestId("join-link").click();
+  await expect(team.getByTestId("live-banner")).toContainText("Following Dana", { timeout: 15_000 });
+  await expect(client.getByTestId("live-banner")).toContainText("Evan following", { timeout: 15_000 });
+  await client.keyboard.press("Home");
+  for (let i = 0; i < 7; i += 1) await client.keyboard.press("ArrowRight");
+  const at = await frameOf(client);
+  await expect.poll(() => frameOf(team), { timeout: 10_000 }).toBe(at);
+
+  // When it's over, Evan is back with the team.
+  await client.getByRole("button", { name: "End session" }).click();
+  await expect(team.getByTestId("link-room")).toHaveCount(0);
+  await expect(team.getByTestId("live-banner")).toHaveCount(0);
+  await team.getByTestId("session").click();
+  await expect(team.getByTestId("start-session")).toBeEnabled();
+});
+
+test("start a session with a client link from the Session menu", async ({ browser }) => {
+  const { team, client } = await withClient(browser);
+  // Evan is on a shot the link doesn't have: the session starts on one it does.
+  await pickShot(team, "sh030_fx");
+  await team.getByTestId("session").click();
+  await expect(team.getByTestId("link-session").first()).toContainText("Dana here", { timeout: 15_000 });
+  await team.getByTestId("link-session").first().click();
+  await expect(team.getByTestId("shot-title")).toHaveText("sh010_anim");
+  await client.getByTestId("join-session").click({ timeout: 15_000 });
+  await expect(team.getByTestId("live-banner")).toContainText("Dana following", { timeout: 15_000 });
+  await team.keyboard.press("Home");
+  for (let i = 0; i < 9; i += 1) await team.keyboard.press("ArrowRight");
+  const at = await frameOf(team);
+  await expect.poll(() => frameOf(client), { timeout: 10_000 }).toBe(at);
+  await team.getByRole("button", { name: "End session" }).click();
+  await expect(client.getByTestId("live-banner")).toHaveCount(0);
+});
+
+/** A teammate on another computer, with the same project folder. */
+async function teammate(browser: Browser, of: Page, name: string) {
+  const files = await of.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith("cerno:mock:file:")));
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await context.addInitScript((all) => all.forEach(([k, v]) => localStorage.setItem(k, v)), files);
+  const page = await context.newPage();
+  await page.goto("/");
+  await page.getByTestId("your-name").fill(name);
+  await page.getByTestId("your-name").press("Enter");
+  await page.getByTestId("open-folder").click();
+  await expect(page.getByTestId("shot").first()).toBeVisible();
+  return page;
+}
+
+test("a session with a client link is open to the team too", async ({ browser }) => {
+  const { team, client } = await withClient(browser);
+  const mate = await teammate(browser, team, "Gabe");
+  await team.getByTestId("session").click();
+  await team.getByTestId("link-session").first().click();
+  await client.getByTestId("join-session").click({ timeout: 15_000 });
+  await expect(mate.getByTestId("link-invite")).toContainText("Evan is leading a review with the client link", { timeout: 15_000 });
+  await mate.getByTestId("join-link").click();
+  await expect(team.getByTestId("live-banner")).toContainText("Gabe", { timeout: 15_000 });
+  await expect(team.getByTestId("live-banner")).toContainText("Dana");
+  await team.keyboard.press("Home");
+  for (let i = 0; i < 5; i += 1) await team.keyboard.press("ArrowRight");
+  const at = await frameOf(team);
+  await expect.poll(() => frameOf(client), { timeout: 10_000 }).toBe(at);
+  await expect.poll(() => frameOf(mate), { timeout: 10_000 }).toBe(at);
+});
+
+test("a client link let into a running team session: the team comes along", async ({ browser }) => {
+  const { team, client } = await withClient(browser);
+  const mate = await teammate(browser, team, "Gabe");
+  await team.getByTestId("session").click();
+  await team.getByTestId("start-session").click();
+  await mate.getByTestId("join-session").click({ timeout: 15_000 });
+  await expect(team.getByTestId("live-banner")).toContainText("Gabe following", { timeout: 15_000 });
+  await team.getByTestId("session").click();
+  await team.getByTestId("let-in").first().click();
+  await client.getByTestId("join-session").click({ timeout: 15_000 });
+  // Gabe clicked nothing more.
+  await expect(mate.getByTestId("link-room")).toContainText("Open to the team and the client link", { timeout: 15_000 });
+  await expect(team.getByTestId("live-banner")).toContainText("Gabe", { timeout: 15_000 });
+  await expect(team.getByTestId("live-banner")).toContainText("Dana");
+  // Leaving is leaving: nobody pulls Gabe back in.
+  await mate.getByRole("button", { name: "Leave" }).click();
+  await expect(mate.getByTestId("link-invite")).toBeVisible({ timeout: 15_000 });
+  await expect(team.getByTestId("live-banner")).not.toContainText("Gabe", { timeout: 15_000 });
+});

@@ -26,7 +26,9 @@ import { useKeymap } from "./Shortcuts.js";
 import { ListDialog } from "./ListDialog.js";
 import { useCorrections } from "./useCorrections.js";
 import { useLive } from "./useLive.js";
+import { useLinkSessions } from "./useLinkSessions.js";
 import { useSessionCopies } from "./useSessionCopies.js";
+import type { ShareInfo } from "../lib/events";
 import { serviceUrl, sessionItems } from "../lib/live.js";
 import { SessionControls } from "./SessionControls.js";
 import { ShareDialog } from "./ShareDialog.js";
@@ -61,7 +63,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const [pstate, setPstate] = useState<PlayerState | null>(null);
   const [dialog, setDialog] = useState<null | "list" | "share">(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [liveKey, setLiveKey] = useState<{ key: string; title: string } | null>(null);
+  const [liveLink, setLiveLink] = useState<ShareInfo | null>(null);
   const notesRef = useRef<NotesPanelHandle>(null);
   const guidesWere = useRef<Partial<Prefs> | null>(null);
   const winW = useWindowWidth();
@@ -197,7 +199,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const { unread, mentioned, team } = useNoteMarks({ backend, state, shots, me, myName: config.name, current: item?.id || null, notes, notify: prefs.notifyMentions });
 
   const live = useLive({
-    roomKey: liveKey?.key ?? project.file?.live ?? null,
+    roomKey: liveLink?.key ?? project.file?.live ?? null,
     service: serviceUrl(config.serviceUrl),
     name: config.name,
     app: "desktop",
@@ -206,7 +208,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
     shot: shot?.key ?? null,
     fps: media.player?.fps ?? 24,
     pstate,
-    items: sessionItems(list?.items, item?.id || null),
+    items: sessionItems(liveLink?.media ?? list?.items, item?.id || null),
     onFollow: (s, m) => {
       const hit = findMedia(shots, m);
       setShotKey(hit?.shot.key ?? s);
@@ -219,6 +221,19 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
     window.setTimeout(() => setToast((c) => (c === t ? null : c)), 2600);
   };
   const shares = useShares({ backend, project, config, flash });
+  const linkSessions = useLinkSessions({
+    service: shares.service,
+    links: shares.list,
+    live,
+    link: liveLink,
+    setLink: setLiveLink,
+    media: item?.id || null,
+    open: (m) => {
+      const hit = findMedia(shots, m);
+      if (hit) setShotKey(hit.shot.key);
+      setMediaId(m);
+    }
+  });
   const suite = useSuite({ backend, project, config, flash });
 
   // Stable, with ready/poster/newList below, so the shot list doesn't re-render with every frame.
@@ -436,7 +451,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
             onCompare={(mode, other) => setCompare(mode && other ? { mode, other, split: compare?.split ?? 0.5, opacity: compare?.opacity ?? 0.5, offset: compare?.offset ?? 0 } : null)}
             actions={
               <>
-                <SessionControls live={live} />
+                <SessionControls live={live} links={linkSessions} />
                 <button className="btn" data-testid="share" onClick={() => setDialog("share")}>
                   {shares.job && !shares.job.made && !shares.job.error ? `Sharing ${Math.round(shares.job.p * 100)}%` : "Share"}
                 </button>
@@ -476,14 +491,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
             </div>
           </header>
         )}
-        {liveKey && (
-          <div className="live-banner is-client">
-            Live room: client link "{liveKey.title}"
-            <button className="link" onClick={() => setLiveKey(null)}>
-              Back to the team room
-            </button>
-          </div>
-        )}
+        {linkSessions.banner}
         {live.banner}
         {stage}
         {shot && item && meta && (
@@ -575,10 +583,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           list={list}
           onClose={() => setDialog(null)}
           flash={flash}
-          onLive={(s) => {
-            setLiveKey({ key: s.key, title: s.title });
-            flash(`Live on "${s.title}". Start a session from Session, and the client can join.`);
-          }}
+          onLive={linkSessions.start}
           onPost={backend.native ? suite.postShare : undefined}
         />
       )}
