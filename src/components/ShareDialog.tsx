@@ -158,7 +158,7 @@ export function ShareDialog({ backend, project, shares, config, onConfig, item, 
           <div className="dialog-actions is-left">
             {onLive && (
               <button className="btn" onClick={() => (onLive(made), close())}>
-                Lead a live review on this link
+                Start a session on this link
               </button>
             )}
             {onPost && (
@@ -259,8 +259,8 @@ export function ShareDialog({ backend, project, shares, config, onConfig, item, 
                 Copy
               </button>
               {onLive && (
-                <button className="link" onClick={() => (onLive(s), close())}>
-                  Live
+                <button className="link" title="Lead a live session open to the team and anyone with this link" onClick={() => (onLive(s), close())}>
+                  Session
                 </button>
               )}
               {shares.owned(s.id) && (

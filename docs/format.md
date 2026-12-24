@@ -124,7 +124,7 @@ A project's links may hold 50 GB together, and so may one person's across projec
 
 ## Live messages
 
-Sealed text over `/live/<room>` with a key from HKDF(project or link key, info "cerno-live-v1"). The room is the project's `live` key from `project.json`, or a link's key. Messages (`src/lib/live.ts`):
+Sealed text over `/live/<room>` with a key from HKDF(project or link key, info "cerno-live-v1"). The room is the project's `live` key from `project.json`, or a link's key. The app also listens in on the rooms of the project's links (the latest 20) without sending anything, and only takes part in one while in a session there. That makes a link's room the place where team and client meet: teammates hear the leader there and are asked to join, and followers go along when their leader (the same `peer`) turns up leading in a link's room right after ending a session. Messages (`src/lib/live.ts`):
 
 - `here` (presence every few seconds: name, color, desktop or web, session, driving), `bye`. In a session the leader's also names what it's about (`items`: the media ids of the open review list, or of the version on screen), and everyone's says how much of it they can play now (`ready`: `{ have, of, pct }`), which makes "3 of 4 ready"
 - `state` from the driver on every change and every second: `{ session, shot, media, frame, playing, rate, at }`

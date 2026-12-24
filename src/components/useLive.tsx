@@ -69,6 +69,7 @@ export function useLive(o: LiveOptions): Live {
   const last = useRef<Extract<LiveMsg, { t: "state" }> | null>(null);
   const clock = useRef<ClockSample[]>([]);
   const offset = useRef(0);
+  const met = useRef(new Set<string>());
   const opts = useRef(o);
   opts.current = o;
   const st = useRef({ session, driving, mine });
@@ -89,9 +90,15 @@ export function useLive(o: LiveOptions): Live {
       const now = Date.now();
       switch (m.t) {
         case "here":
+          // Someone new: say who's here at once, so they needn't wait for the next beat.
+          if (!met.current.has(m.peer)) {
+            met.current.add(m.peer);
+            here();
+          }
           setPeers((prev) => new Map(prev).set(m.peer, { ...m, seen: now }));
           break;
         case "bye":
+          met.current.delete(m.peer);
           setPeers((prev) => {
             const next = new Map(prev);
             next.delete(m.peer);
@@ -171,7 +178,7 @@ export function useLive(o: LiveOptions): Live {
           break;
       }
     },
-    [me, send]
+    [me, send, here]
   );
 
   // Connect while there's a room.
@@ -196,6 +203,7 @@ export function useLive(o: LiveOptions): Live {
       window.clearInterval(beat);
       c.close();
       client.current = null;
+      met.current.clear();
       setPeers(new Map());
     };
   }, [o.roomKey, o.service, onMsg, here, me]);
