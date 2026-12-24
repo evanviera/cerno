@@ -13,7 +13,9 @@ export const paths = {
   agents: `${DATA_DIR}/AGENTS.md`,
   media: (id: string, file: string) => `${DATA_DIR}/media/${id}/${file}`,
   notes: (device: string) => `${DATA_DIR}/notes/${device.slice(0, 16)}.jsonl`,
-  clientNotes: (share: string) => `${DATA_DIR}/notes/client-${share}.jsonl`
+  clientNotes: (share: string) => `${DATA_DIR}/notes/client-${share}.jsonl`,
+  /** The link a notes file came through, if it's a client's. */
+  clientLink: (path: string) => /\/client-([A-Za-z0-9_-]{16})\.jsonl$/.exec(path)?.[1] ?? null
 };
 
 export const PROXY_FILES = { review: "review.mp4", scrub: "scrub.mp4", wave: "wave.bin", poster: "poster.jpg", strip: "strip.jpg", still: "still.jpg", meta: "meta.json" } as const;

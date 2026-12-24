@@ -21,6 +21,8 @@ interface Props {
   onClose: () => void;
   flash: (t: string) => void;
   onLive?: (s: ShareInfo) => void;
+  /** Go to the Client links page. */
+  onLinks: () => void;
   onPost?: (s: ShareInfo) => void;
 }
 
@@ -83,7 +85,7 @@ export function SignIn({ backend, config, onConfig }: Pick<Props, "backend" | "c
   );
 }
 
-export function ShareDialog({ backend, project, shares, config, onConfig, item, shot, list, onClose, flash, onLive, onPost }: Props) {
+export function ShareDialog({ backend, project, shares, config, onConfig, item, shot, list, onClose, flash, onLive, onLinks, onPost }: Props) {
   const [what, setWhat] = useState<"version" | "shot" | "list">(list ? "list" : "version");
   const [title, setTitle] = useState(list ? list.name : `${shot?.name ?? item.name} ${item.label}`);
   const [days, setDays] = useState(14);
@@ -148,7 +150,10 @@ export function ShareDialog({ backend, project, shares, config, onConfig, item, 
         <SignIn backend={backend} config={config} onConfig={onConfig} />
       ) : made ? (
         <div className="share-made">
-          <p className="muted">Anyone with this link can watch, draw and leave notes in their browser{made.password ? " once they type the password" : ""}. It stops working on {new Date(made.expires).toLocaleDateString([], { month: "long", day: "numeric" })}.</p>
+          <p className="muted">
+            Anyone with this link can watch, draw and leave notes in their browser{made.password ? " once they type the password" : ""}. It stops working on{" "}
+            {new Date(made.expires).toLocaleDateString([], { month: "long", day: "numeric" })}.
+          </p>
           <div className="link-row">
             <input className="field" readOnly value={made.url} data-testid="share-url" onFocus={(e) => e.target.select()} />
             <button className="btn is-primary" onClick={() => void copy(made.url)}>
@@ -230,11 +235,14 @@ export function ShareDialog({ backend, project, shares, config, onConfig, item, 
             <input type="checkbox" checked={downloads} onChange={(e) => setDownloads(e.target.checked)} /> Let them download the review copy
           </label>
           <p className="muted small">
-            Only the review copies are uploaded ({items.length} {items.length === 1 ? "version" : "versions"}{size ? `, ${sizeLabel(size)}` : ""}), sealed so the service can't watch them. Originals stay in your folder.
+            Only the review copies are uploaded ({items.length} {items.length === 1 ? "version" : "versions"}
+            {size ? `, ${sizeLabel(size)}` : ""}), sealed so the service can't watch them. Originals stay in your folder.
           </p>
           {storage && (
             <p className="muted small" data-testid="share-storage">
-              {size && size > room ? `Your links have ${sizeLabel(Math.max(0, room))} left of ${sizeLabel(storage.cap)}. Take one down to make room for this one.` : `Your links use ${sizeLabel(storage.used)} of ${sizeLabel(storage.cap)}.`}
+              {size && size > room
+                ? `Your links have ${sizeLabel(Math.max(0, room))} left of ${sizeLabel(storage.cap)}. Take one down to make room for this one.`
+                : `Your links use ${sizeLabel(storage.used)} of ${sizeLabel(storage.cap)}.`}
             </p>
           )}
           {job?.error && <p className="error">{job.error}</p>}
@@ -248,28 +256,11 @@ export function ShareDialog({ backend, project, shares, config, onConfig, item, 
           </div>
         </div>
       )}
-      {shares.list.length > 0 && !busy && (
+      {project.state.links.length > 0 && !busy && (
         <div className="share-list">
-          <div className="field-label">Links</div>
-          {shares.list.map((s) => (
-            <div key={s.id} className="share-row">
-              <span className="share-title">{s.title}</span>
-              <span className="faint">until {new Date(s.expires).toLocaleDateString([], { month: "short", day: "numeric" })}</span>
-              <button className="link" onClick={() => void copy(s.url)}>
-                Copy
-              </button>
-              {onLive && (
-                <button className="link" title="Lead a live session open to the team and anyone with this link" onClick={() => (onLive(s), close())}>
-                  Session
-                </button>
-              )}
-              {shares.owned(s.id) && (
-                <button className="link" onClick={() => void shares.remove(s)}>
-                  Take down
-                </button>
-              )}
-            </div>
-          ))}
+          <button className="link" onClick={() => (shares.dismiss(), onLinks())}>
+            See every client link
+          </button>
         </div>
       )}
     </Dialog>

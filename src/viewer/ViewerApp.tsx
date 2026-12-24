@@ -69,7 +69,7 @@ export function ViewerApp() {
       <Card>
         <h1>{link.manifest?.title || "Review"}</h1>
         <p>
-          {link.manifest?.from} sent you {link.manifest?.items.length === 1 ? "a version" : `${link.manifest?.items.length} versions`} to review. What's your name? It goes on your notes so the team knows who wrote them.
+          {link.manifest?.from} sent you {link.manifest?.items.length === 1 ? "a version" : `${link.manifest?.items.length} versions`} to review. What's your name? It goes on your notes so the team knows who wrote them. The team can also see when the link was opened.
         </p>
         <form
           onSubmit={(e) => {

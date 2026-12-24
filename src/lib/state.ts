@@ -48,6 +48,14 @@ export interface ReviewList {
   at: number;
 }
 
+/** A link sent to a client: who made it and when, and whether someone took it down. */
+export interface ClientLink extends ShareInfo {
+  by: string;
+  name: string;
+  at: number;
+  down?: { name: string; at: number };
+}
+
 export interface Person {
   device: string;
   name: string;
@@ -59,7 +67,10 @@ export interface ReviewState {
   notes: Map<string, Note[]>;
   status: Map<string, StatusMark>;
   lists: ReviewList[];
-  shares: ShareInfo[];
+  /** Client links that haven't been taken down (they may have expired). */
+  shares: ClientLink[];
+  /** Every client link ever made here, oldest first. */
+  links: ClientLink[];
   people: Map<string, Person>;
   /** Every note by id, for replies and links. */
   byId: Map<string, Note>;
@@ -77,7 +88,7 @@ export function reduce(events: Iterable<CernoEvent>): ReviewState {
   const replyOwner = new Map<string, { note: Note; reply: Reply }>();
   const status = new Map<string, StatusMark & { id: string }>();
   const lists = new Map<string, ReviewList & { id: string; ev: string; gone?: boolean }>();
-  const shares = new Map<string, ShareInfo & { gone?: boolean }>();
+  const shares = new Map<string, ClientLink>();
   const people = new Map<string, Person & { id: string }>();
   const deleted = new Set<string>();
   const groups = new Map<string, Fix>();
@@ -164,11 +175,11 @@ export function reduce(events: Iterable<CernoEvent>): ReviewState {
         break;
       }
       case "share":
-        if (e.share) shares.set(e.share.id, { ...e.share });
+        if (e.share) shares.set(e.share.id, { ...e.share, by: e.by, name: e.name, at: e.at });
         break;
       case "unshare": {
         const s = e.target ? shares.get(e.target) : undefined;
-        if (s) s.gone = true;
+        if (s && !s.down) s.down = { name: e.name, at: e.at };
         break;
       }
       // In time order, so the latest correction of each file or name stands. No shot: back to automatic.
@@ -202,7 +213,8 @@ export function reduce(events: Iterable<CernoEvent>): ReviewState {
     notes,
     status: new Map([...status].map(([k, { id: _id, ...v }]) => [k, v])),
     lists: [...lists.values()].filter((l) => !l.gone).map(({ ev: _ev, gone: _g, ...l }) => l),
-    shares: [...shares.values()].filter((s) => !s.gone).map(({ gone: _g, ...s }) => s),
+    shares: [...shares.values()].filter((s) => !s.down),
+    links: [...shares.values()],
     people: new Map([...people].map(([k, { id: _id, ...v }]) => [k, v])),
     byId,
     fixes: { groups, numbers }

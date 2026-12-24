@@ -67,16 +67,19 @@ export async function transfer(url: string, key: Uint8Array, name: string, size:
     all.signal.addEventListener("abort", stop, { once: true });
     // Only while we wait for the network, not while a slow disk takes what came.
     let quiet: ReturnType<typeof setTimeout> | undefined;
+    // Giving up mustn't depend on the browser ending the read for us.
+    const over = new Promise<never>((_, no) => ask.signal.addEventListener("abort", () => no(ask.signal.reason)));
+    over.catch(() => {});
     const listen = () => (quiet = setTimeout(() => ask.abort(), k.silent));
     try {
       listen();
-      const res = await k.fetch(url, { headers: { range: `bytes=${from}-${to - 1}` }, cache: "no-store", signal: ask.signal });
+      const res = await Promise.race([k.fetch(url, { headers: { range: `bytes=${from}-${to - 1}` }, cache: "no-store", signal: ask.signal }), over]);
       if (res.status === 410) throw new LinkGone("This link has expired.");
       if (res.status === 404) throw new LinkGone("This link was taken down.");
       if (res.status !== 206 || !res.body) throw new Error(`The service had a problem (${res.status}).`);
       const reader = res.body.getReader();
       for (;;) {
-        const { done, value } = await reader.read();
+        const { done, value } = await Promise.race([reader.read(), over]);
         clearTimeout(quiet);
         if (done) break;
         await take(value);

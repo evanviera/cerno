@@ -102,9 +102,10 @@ Notes are the same signed events as in the folder, sealed with the notes key. A 
 Files handed to a client to download, with nothing to review ("Send files"). They use the same links, keys, sealing and storage as client links. What differs:
 
 - The link is `https://review.forme.md/d/<id>#<key>`.
-- Files are `data.0`, `data.1`… in the order of the manifest, which is sealed with the content key: `{ "format": 1, "title", "from", "note", "createdAt", "plain": false, "files": [{ "name", "size" }] }`.
+- Files are `data.0`, `data.1`… in the order of the manifest, which is sealed with the content key: `{ "format": 1, "title", "from", "note", "createdAt", "plain": false, "files": [{ "name", "size", "folder"? }] }`.
+- A folder goes as one file, a zip named after it, and `folder` says how many files are in it. The app makes the zip as it reads it and never writes it anywhere. Files are stored as they are (no compression), each record carries its checksum, and it's zip64 past 4 GB, so any unzip tool opens it. Hidden files, `Thumbs.db`, `desktop.ini` and the folders `cerno-data` and `atrium-data` are left out, and so are empty folders.
 - Each part holds 31 whole chunks (31 MiB; the first also has the header), so a part can be sealed, sent and fetched on its own, in any order. The sender picks each file's nonce base once and keeps it, so a part sent again is the same bytes. The app stops if the file's size or date changed since it was picked.
-- The client's page writes each checked chunk to the browser's private storage (`delivery-<id>/data.<n>`) and marks it in `data.<n>.here`, one byte per chunk. It hands the finished file to the browser's downloads, and clears its own copy on a later visit.
+- The client's page writes each checked chunk to the browser's private storage (`delivery-<id>/data.<n>`) and marks it in `data.<n>.here`, one byte per chunk. Where the browser can write into a folder (Chrome, Edge), a folder's files go straight into a new folder where the client chose, and which ones are in place is kept in IndexedDB (`cerno-deliveries`). For anything else it hands the finished file to the browser's downloads, and clears its own copy on a later visit.
 - With "Allow download tools" on, the files aren't sealed, the service knows their names, and each also has a plain link, `/get/<id>/<n>/<name>`. Such a delivery can't have a password.
 - Deliveries are kept on the computer that sent them, not in the review folder.
 
@@ -127,6 +128,8 @@ Base URL `https://review.forme.md` (`service/`). Everything is JSON except files
 | `GET /api/shares/<id>/files/<name>` | anyone | the sealed file, or the part of it a `Range` header asks for (206, 416 past the end) |
 | `POST /api/shares/<id>/notes` | anyone | `{ box }`, one sealed event, up to 64 KB and 2000 per link. With the owner's token it's marked `team`. |
 | `GET /api/shares/<id>/notes?after=<seq>` | anyone | `{ notes: [{ seq, box, team? }] }` |
+| `POST /api/shares/<id>/opens` | anyone | a client's browser opened the link (once per 30 minutes; after the password, if it has one) |
+| `GET /api/shares/<id>/opens` | the project's team, or the owner | `{ opens: { count, last, partial? } }`, with `team` or the owner's token as the Bearer. `null`: the link is from before openings were counted; `partial`: counting began after it was made. Nothing is kept about who opened it. |
 | `DELETE /api/shares/<id>` | owner | deletes the link, its files and notes now |
 | `GET /live/<room>` | anyone | WebSocket: every sealed message is forwarded to the room's other sockets; nothing is kept; up to 64 people |
 | `GET /s/<id>` | anyone | the client viewer page |

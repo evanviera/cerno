@@ -9,14 +9,14 @@ const SIZE = 70 * 1024 ** 2 + 123;
 const hash = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const expected = (size: number) => hash(Uint8Array.from({ length: size }, (_, i) => Math.imul(i, 2654435761) >>> 24));
 
-async function openSend(page: Page) {
+async function openSend(page: Page, pick = "pick-files") {
   await page.goto("/");
   await page.getByTestId("your-name").fill("Evan");
   await page.getByTestId("your-name").press("Enter");
   await page.getByTestId("open-folder").click();
   await page.getByTestId("more").click();
   await page.getByTestId("send-files").click();
-  await page.getByTestId("pick-files").click();
+  await page.getByTestId(pick).click();
 }
 const sent = (page: Page) => page.getByTestId("sent").first();
 
@@ -135,4 +135,79 @@ test("a plain link for download tools, and a password", async ({ page, request }
   await page.getByTestId("link-password").fill("tern");
   await page.getByRole("button", { name: "Open" }).click();
   await expect(page.getByTestId("delivery-file")).toHaveCount(1);
+});
+
+test("send a folder: it's saved as a folder, across a pause and a closed tab, or as a zip", async ({ page, browser, browserName }) => {
+  test.skip(browserName !== "chromium", "only Chrome and Edge can write into a folder");
+  await openSend(page, "pick-folder");
+  await expect(page.getByTestId("send-dialog")).toContainText("25 files, 39 MB");
+  await page.getByTestId("send").click();
+  await expect(sent(page)).toHaveAttribute("data-state", "ready", { timeout: 40_000 });
+  await expect(sent(page)).toContainText("sh010_comp");
+  const url = (await page.getByTestId("copy-delivery").getAttribute("data-url"))!;
+
+  const context = await browser.newContext();
+  // The browser's own folder window can't be used here: "Chosen" in its private storage stands in for one on the disk.
+  await context.addInitScript(() => {
+    Object.assign(window, { showDirectoryPicker: async () => (await navigator.storage.getDirectory()).getDirectoryHandle("Chosen", { create: true }) });
+  });
+  const slow = async (on: boolean) => {
+    if (!on) return context.unroute("**/files/data.0");
+    await context.route("**/files/data.0", async (route) => {
+      await new Promise((r) => setTimeout(r, 400));
+      const [, a, b] = /bytes=(\d+)-(\d+)/.exec(route.request().headers().range)!.map(Number);
+      await route.continue({ headers: { ...route.request().headers(), range: `bytes=${a}-${Math.min(b, a + 2 * 1024 ** 2)}` } }).catch(() => {});
+    });
+  };
+  const open = async () => {
+    const p = await context.newPage();
+    await p.goto(url);
+    return p;
+  };
+  let client = await open();
+  await expect(client.locator("body")).toContainText("Evan sent you a folder of 25 files");
+  await slow(true);
+  await client.getByRole("button", { name: "Save to a folder…" }).click();
+  await expect(client.getByTestId("download-progress")).toContainText(/^(9|1\d) MB of 39 MB/, { timeout: 30_000 });
+  await client.getByRole("button", { name: "Pause" }).click();
+  await client.getByRole("button", { name: "Carry on" }).click();
+  await expect(client.getByTestId("download-progress")).toContainText(/^(1[4-9]|2\d) MB of 39 MB/, { timeout: 30_000 });
+  await client.close();
+  await slow(false);
+
+  client = await open();
+  await expect(client.getByTestId("download-progress")).toContainText(/^([5-9]|[12]\d) MB of 39 MB/);
+  await client.getByRole("button", { name: "Carry on" }).click();
+  await expect(client.getByTestId("saved")).toContainText("All 25 files arrived, and every piece was checked. Look in “sh010_comp”", { timeout: 30_000 });
+  const files = await client.evaluate(async () => {
+    const out: [string, number, boolean][] = [];
+    const walk = async (d: FileSystemDirectoryHandle, at: string) => {
+      for await (const [name, h] of (d as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+        if (h.kind === "directory") await walk(h as FileSystemDirectoryHandle, `${at}${name}/`);
+        else {
+          const b = new Uint8Array(await (await (h as FileSystemFileHandle).getFile()).arrayBuffer());
+          const from = Number(/\.(\d+)\.exr$/.exec(name)?.[1] ?? 0);
+          out.push([at + name, b.length, b.every((x, i) => x === Math.imul(from + i, 2654435761) >>> 24)]);
+        }
+      }
+    };
+    await walk(await (await navigator.storage.getDirectory()).getDirectoryHandle("Chosen"), "");
+    return out.sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  });
+  expect(files).toEqual([...Array.from({ length: 24 }, (_, i) => [`sh010_comp/beauty/sh010_comp.${1001 + i}.exr`, 1_700_000 + i, true]), ["sh010_comp/notes.txt", 0, true]]);
+
+  // Someone else wants the zip.
+  const other = await browser.newContext();
+  const second = await other.newPage();
+  await second.goto(url);
+  await second.getByTestId("as-zip").click();
+  const arriving = second.waitForEvent("download", { timeout: 30_000 });
+  await second.getByRole("button", { name: "Download", exact: true }).click();
+  const file = await arriving;
+  expect(file.suggestedFilename()).toBe("sh010_comp.zip");
+  const zip = await readFile((await file.path())!);
+  expect(zip.length).toBeGreaterThan(24 * 1_700_000);
+  expect(zip.subarray(-22, -18).toString("latin1")).toBe("PK\u0005\u0006");
+  await other.close();
+  await context.close();
 });

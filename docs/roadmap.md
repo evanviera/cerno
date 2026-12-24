@@ -134,6 +134,15 @@ Evan, Dec 21: scanning folders and subfolders has to tell a new version of a fil
 - [x] Drag a shot onto another to stack them, Take out, Undo
 - [x] "A version of …?" is asked right under the file
 
+## 0.6 Client links in one place
+
+Evan, Dec 24: is there a way to see which links have been published for clients?
+
+- [x] Client links page (top bar): every link with what's in it, who made it, how long it works, copy, session, take down; ended links kept underneath
+- [x] Whether a client has opened it, how often and when, and who has it open now. The service keeps a count and a time, nothing about who
+- [x] Clients' notes counted per link and version, one click from there to the version
+- [x] Taking a link down says so if the service couldn't be reached, instead of listing it as gone
+
 ## Send files
 
 Evan, Dec 24: give a client a download link for a big file or a folder of EXRs, without a review link and without Google Drive's trouble with big downloads. Sealed by default, a plain link as an option.
@@ -142,7 +151,7 @@ Evan, Dec 24: give a client a download link for a big file or a folder of EXRs, 
 - [x] The client's page: carries on after a lost connection, a sleeping computer or a closed tab, and checks every piece
 - [x] Allow download tools: a plain link with byte ranges, off by default
 - [x] Downloaded in full, counted
-- [ ] Folders and image sequences: written as a folder where the browser can, one zip elsewhere
+- [x] Folders and image sequences: written straight into a folder in Chrome and Edge, one zip elsewhere
 - [ ] Deliveries on the Client links page, seen by the whole team
 
 ## Later

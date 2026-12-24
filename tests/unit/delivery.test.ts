@@ -34,8 +34,8 @@ beforeEach(() => {
   });
 });
 
-const backend = (over: object = {}) => ({ readPicked: async (_p: string, at: number, n: number) => plain.slice(at, at + n), forgetPicked: async () => {}, deviceSecret: async () => secret, ...over });
-const options = (over: object = {}) => ({ title: "Master", from: "Evan", note: "", files: [{ path: "/m.mov", name: "Mäster 'v2'.mov", size: SIZE, mtime: 1, local: true }], days: 3, password: "", plain: false, ...over });
+const backend = (over: object = {}) => ({ readPicked: async (_id: string, at: number, n: number) => plain.slice(at, at + n), forgetPicked: async () => {}, deviceSecret: async () => secret, ...over });
+const options = (over: object = {}) => ({ title: "Master", from: "Evan", note: "", files: [{ id: "m", path: "/m.mov", name: "Mäster 'v2'.mov", size: SIZE, mtime: 1, local: true }], days: 3, password: "", plain: false, ...over });
 const until = async (ok: () => boolean) => {
   for (let i = 0; i < 2000 && !ok(); i += 1) await tick();
   expect(ok()).toBe(true);

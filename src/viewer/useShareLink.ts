@@ -3,7 +3,7 @@ import type { CernoEvent, EventBody } from "../lib/events";
 import type { ShareInfoPublic, ShareManifest } from "../lib/share";
 import { newSecret, signEvent, verifyEvent } from "../lib/events.js";
 import { contentKey } from "../lib/seal.js";
-import { clientAllowed, fetchOpen, fileName, fileUrl, listNotes, postNote, readManifest, shareInfo } from "../lib/share.js";
+import { clientAllowed, fetchOpen, fileName, fileUrl, listNotes, postNote, readManifest, reportOpen, shareInfo } from "../lib/share.js";
 import { sealedSource } from "../lib/sealedSource.js";
 import type { Buffered, ByteSource } from "../player/bytes";
 import { CopyPool } from "./pool.js";
@@ -39,6 +39,25 @@ export function browserSecret(): string {
     localStorage.setItem(SECRET, s);
   }
   return s;
+}
+
+const SEEN = "cerno:viewer:seen";
+/** Opening the link again within this long is still the same visit. */
+const VISIT_MS = 30 * 60_000;
+
+/** Tell the team the link was opened: once a visit, and not who opened it. */
+function visit(service: string, id: string): void {
+  let seen: Record<string, number> = {};
+  try {
+    seen = JSON.parse(localStorage.getItem(SEEN) ?? "{}") as Record<string, number>;
+  } catch {
+    // start over
+  }
+  const now = Date.now();
+  if (now - (seen[id] ?? 0) < VISIT_MS) return;
+  const recent = Object.entries(seen).filter(([, at]) => now - at < VISIT_MS);
+  localStorage.setItem(SEEN, JSON.stringify({ ...Object.fromEntries(recent), [id]: now }));
+  void reportOpen(service, id).catch(() => {});
 }
 
 export const savedName = () => localStorage.getItem(NAME) ?? "";
@@ -81,6 +100,7 @@ export function useShareLink(service: string, place: LinkPlace | null): ShareLin
       ckey.current = contentKey(place.key, password);
       setManifest(m);
       setPhase("open");
+      visit(service, place.id);
       document.title = m.title || "Review";
     },
     [service, place]
