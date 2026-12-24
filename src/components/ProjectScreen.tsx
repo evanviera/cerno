@@ -354,6 +354,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const poster = useCallback((v: MediaItem) => (v.id && metas[v.id] ? backend.mediaUrl(root, v.id, "poster.jpg") : null), [metas, backend, root]);
   const newList = useCallback(() => setDialog("list"), []);
   const { retry, recheck } = project;
+  const setListView = useCallback((listView: Prefs["listView"]) => setPrefs({ listView }), [setPrefs]);
   const versionFixes = useCorrections({ project, poster, flash });
   const progress = item?.id ? project.progress[item.id] : undefined;
   const title = project.file?.name ?? folderName(root);
@@ -418,6 +419,9 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           maybe={project.maybe}
           onSame={versionFixes.same}
           onDifferent={versionFixes.different}
+          onTakeOut={versionFixes.takeOut}
+          view={prefs.listView}
+          onView={setListView}
           onVersions={versionFixes.edit}
           onRetry={retry}
           onRecheck={recheck}
@@ -426,6 +430,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           unread={unread}
           mentioned={mentioned}
           current={shot?.key ?? null}
+          item={item ?? null}
           list={list}
           onPick={pick}
           onPickList={setList}

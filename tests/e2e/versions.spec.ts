@@ -11,6 +11,7 @@ async function open(page: Page) {
   await expect(shot(page, "TE_sh070_comp")).toBeVisible();
 }
 const shot = (page: Page, name: string) => page.locator(`.shot[data-shot="${name}"]`);
+const stack = (page: Page, name: string) => page.locator(`.stack[data-stack="${name}"]`).getByTestId("stack-row");
 const tabs = (page: Page) => page.locator(".top-bar .version");
 
 test("versions are found across folders, and different things stay apart", async ({ page }) => {
@@ -29,10 +30,10 @@ test("versions are found across folders, and different things stay apart", async
 test("a question about a file is answered once", async ({ page }) => {
   await open(page);
   await expect(shot(page, "sh080_anim · slower")).toBeVisible();
-  await page.getByTestId("maybe").locator(".left-out-head").click();
-  await expect(page.getByTestId("maybe-row")).toContainText("Same shot as sh080_anim?");
-  await page.getByRole("button", { name: "Same shot", exact: true }).click();
-  await expect(page.getByTestId("maybe")).toHaveCount(0);
+  // Asked right under the file it's about.
+  await expect(page.getByTestId("maybe-row")).toContainText("A version of sh080_anim?");
+  await page.getByRole("button", { name: "Yes, stack it" }).click();
+  await expect(page.getByTestId("maybe-row")).toHaveCount(0);
   await expect(shot(page, "sh080_anim · slower")).toHaveCount(0);
   await shot(page, "sh080_anim").click();
   await expect(tabs(page)).toHaveText(["v001", "v002"]);
@@ -40,8 +41,7 @@ test("a question about a file is answered once", async ({ page }) => {
 
 test("combine, renumber, separate and go back to automatic; it lasts", async ({ page }) => {
   await open(page);
-  await shot(page, "sh080_anim").click();
-  await page.getByTestId("edit-versions").click();
+  await shot(page, "sh080_anim").click({ button: "right" });
   const dialog = page.getByTestId("versions-dialog");
   await dialog.locator('[data-testid="combine-with"][data-shot="sh080_performance"]').click();
   await expect(dialog.getByTestId("version-row")).toHaveCount(2);
@@ -67,6 +67,64 @@ test("combine, renumber, separate and go back to automatic; it lasts", async ({ 
   await dialog.getByTestId("automatic").click();
   await expect(dialog.getByTestId("automatic")).toHaveCount(0);
   await expect(dialog.getByLabel("Version number of sh080_performance_v003.mov")).toHaveValue("3");
+});
+
+test("a stack shows its files, by their own names", async ({ page }) => {
+  await open(page);
+  const rows = stack(page, "TE_sh070_comp");
+  await expect(rows).toHaveCount(0);
+  // Picking a shot opens its stack, newest first, with where each file is.
+  await shot(page, "TE_sh070_comp").click();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("v002");
+  await expect(rows.nth(0)).toContainText("Latest");
+  await expect(rows.nth(0)).toContainText("TE_sh070_comp_v002_warmer.mov");
+  await expect(rows.nth(0)).toContainText("1 more copy");
+  await expect(rows.nth(1)).toContainText("TE_sh070_comp.v001.mov");
+  await expect(rows.nth(1)).toContainText("delivery/2026-12-18");
+  await rows.nth(1).locator(".stack-pick").click();
+  await expect(tabs(page).filter({ hasText: "v001" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("file-name")).toHaveText("TE_sh070_comp.v001.mov");
+  // The arrow folds it away.
+  await shot(page, "TE_sh070_comp").locator("..").getByTestId("stack-toggle").click();
+  await expect(rows).toHaveCount(0);
+});
+
+test("the Files view lists every file on its own, and is remembered", async ({ page }) => {
+  await open(page);
+  await page.getByTestId("view-files").click();
+  await expect(page.getByTestId("shot")).toHaveCount(0);
+  const file = (name: string) => page.getByTestId("file").filter({ hasText: name });
+  await expect(file("TE_sh070_comp")).toHaveCount(3);
+  await expect(file("TE_sh070_comp.v001.mov")).toContainText("v001 of TE_sh070_comp");
+  await expect(file("TE_sh070_comp_v002_warmer.mov").nth(1)).toContainText("Same file as in delivery/2026-12-21");
+  await expect(file("sh080_performance_v003.mov")).toContainText("No other versions");
+  await file("sh010_anim_v001.mov").click();
+  await expect(page.getByTestId("file-name")).toHaveText("sh010_anim_v001.mov");
+  await page.reload();
+  await expect(page.getByTestId("file").first()).toBeVisible();
+});
+
+test("drag a shot onto another to stack them, take one out, and undo", async ({ page }) => {
+  await open(page);
+  await shot(page, "sh080_performance").scrollIntoViewIfNeeded();
+  await shot(page, "sh080_performance").dragTo(shot(page, "sh080_anim"));
+  const rows = stack(page, "sh080_anim");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("sh080_performance_v003.mov");
+  const undo = page.getByTestId("stack-undo").getByRole("button", { name: "Undo" });
+  await undo.click();
+  await expect(shot(page, "sh080_performance")).toBeVisible();
+  await expect(rows).toHaveCount(0);
+
+  const three = stack(page, "sh010_anim");
+  await shot(page, "sh010_anim").click();
+  await expect(three).toHaveCount(3);
+  await three.nth(1).hover();
+  await three.nth(1).getByTestId("take-out").click();
+  await expect(three).toHaveCount(2);
+  await undo.click();
+  await expect(three).toHaveCount(3);
 });
 
 test("a new version that differs only in the middle gets its own id", async ({ page }) => {

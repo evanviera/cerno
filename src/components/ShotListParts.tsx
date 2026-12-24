@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { LeftOut, MediaItem, ProxyProgress, QueuedJob, Shot } from "../types";
-import type { Maybe } from "../lib/versions";
 import { etaLabel, newCopies } from "../lib/reviewable.js";
 
 // The shot list's preparing line, each row's note, and the files left out.
@@ -40,7 +39,19 @@ export function PrepBar({ pct }: { pct: number }) {
 }
 
 /** "Preparing sh040_comp_v001 · 42% · about 3 min left", and how many wait behind it. */
-export function PrepHeader({ shots, progress, queue, checking, onPick }: { shots: Shot[]; progress: Record<string, ProxyProgress>; queue: QueuedJob[]; checking: number; onPick: (shot: Shot, item: MediaItem) => void }) {
+export function PrepHeader({
+  shots,
+  progress,
+  queue,
+  checking,
+  onPick
+}: {
+  shots: Shot[];
+  progress: Record<string, ProxyProgress>;
+  queue: QueuedJob[];
+  checking: number;
+  onPick: (shot: Shot, item: MediaItem) => void;
+}) {
   const making = Object.values(progress).find((p) => p.state === "making");
   const waiting = newCopies(queue).length;
   if (!making && !waiting && !checking) return null;
@@ -80,49 +91,19 @@ export function PrepHeader({ shots, progress, queue, checking, onPick }: { shots
   );
 }
 
-/** Files that may be a new version of another shot: two buttons each, and Cerno remembers the answer for everyone. */
-export function MaybeList({ maybe, shots, onPick, onSame, onDifferent }: { maybe: Maybe[]; shots: Shot[]; onPick: (shot: Shot) => void; onSame: (a: Shot, b: Shot) => void; onDifferent: (b: Shot) => void }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  // It sits at the end of the list, so bring the answers into view.
-  useEffect(() => {
-    if (open) box.current?.scrollIntoView({ block: "nearest" });
-  }, [open]);
-  const rows = maybe.flatMap(({ a, b }) => {
-    const [x, y] = [shots.find((s) => s.key === a), shots.find((s) => s.key === b)];
-    return x && y ? [{ a: x, b: y }] : [];
-  });
-  if (!rows.length) return null;
+/** Under a file that may be a new version of another shot: asked once, and Cerno remembers the answer for everyone. */
+export function MaybeAsk({ of, shot, onSame, onDifferent }: { of: Shot; shot: Shot; onSame: (a: Shot, b: Shot) => void; onDifferent: (b: Shot) => void }) {
   return (
-    <div className="left-out" data-testid="maybe" ref={box}>
-      <button className="left-out-head" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span className="chev">{open ? "▾" : "▸"}</span>
-        {rows.length} {rows.length === 1 ? "file" : "files"} might be a new version
+    <div className="maybe-ask" data-testid="maybe-row">
+      <span className="maybe-of" title={of.versions.map((v) => v.name).join("\n")}>
+        A version of {of.name}?
+      </span>
+      <button className="link" onClick={() => onSame(of, shot)}>
+        Yes, stack it
       </button>
-      {open && (
-        <div className="left-out-rows">
-          {rows.map(({ a, b }) => (
-            <div key={`${a.key}\n${b.key}`} className="left-out-row" data-testid="maybe-row">
-              <button className="left-out-name maybe-name" title={b.versions.map((v) => v.name).join("\n")} onClick={() => onPick(b)}>
-                {b.versions[b.versions.length - 1].name}
-              </button>
-              <span className="left-out-reason">
-                <span className="maybe-of" title={a.versions.map((v) => v.name).join("\n")}>
-                  Same shot as {a.name}?
-                </span>
-              </span>
-              <span className="left-out-reason">
-                <button className="link" onClick={() => onSame(a, b)}>
-                  Same shot
-                </button>
-                <button className="link" onClick={() => onDifferent(b)}>
-                  Different
-                </button>
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
+      <button className="link" onClick={() => onDifferent(shot)}>
+        No
+      </button>
     </div>
   );
 }

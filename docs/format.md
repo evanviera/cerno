@@ -36,7 +36,7 @@ Nothing in the folder says which files are versions of one shot, so Cerno works 
 - A reel, part, episode, scene or shot number is always its own item: `Cut · Reel 01`.
 - If another file has the same version (`v55`, `v55_ENDING_B`), it's its own item, unless the two run exactly as long.
 - Otherwise the running times decide: about as long as the versions next to it is a remark, anything else is its own item.
-- No running time yet (an online-only file): its own item, and Cerno asks ("1 file might be a new version").
+- No running time yet (an online-only file): its own item, and Cerno asks, right under it in the list ("A version of sh080_anim?").
 
 **The folders.** The same name in another folder is the same shot, so versions are found across delivery folders (`2026-12-18/`, `to client/`, `batch 012/`). Folders keep files apart when they name another shot or episode (`ep101/sh010_comp`, `ep102/sh010_comp`), another department the name doesn't mention (`sh010/anim/`, `sh010/comp/`), or when the name alone says too little (`sh010/comp_v001`, `sh020/comp_v001`). A `v003/` folder gives its version to what's inside. When two shots end up with the same name, the folder that tells them apart is added to it (`sh010_comp · ep101`).
 

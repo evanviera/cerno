@@ -59,8 +59,8 @@ Why GOP 12 and not all-intra for the main proxy: all-intra 1080p needs 3–5× t
 - **Frame** fills the window. Nothing overlaps it while playing.
 - **Timeline** below: a thin bar with the playhead (blue), small ticks where notes are, a loop range, frame number and timecode, and the version's filmstrip on hover.
 - **Notes panel** on the right, slim and collapsible: notes in frame order, each with a tiny frame thumbnail, author, open or resolved. Clicking one jumps to its frame and shows its drawing.
-- **Shot list** on the left: shots in the folder with poster, latest version, status dot (grey in review, green approved, amber needs changes), and an unread dot for new notes since you last looked.
-- **Top bar:** shot name, version switcher (v001, v002…), compare, share, session.
+- **Shot list** on the left: what's a version of what is always in plain sight. A shot with several versions is a stack, and the one you're on is open: every file in it by its own name, newest first, with its folder, status and a **Take out** button. Drag a shot onto another to stack them; both can be undone. When Cerno isn't sure, it asks right under the file. **Files** instead of **Shots** lists every file on its own, as it is in the folder (personal). Rows have a poster, latest version, status dot (grey in review, green approved, amber needs changes), and an unread dot for new notes since you last looked.
+- **Top bar:** shot name, version switcher (v001, v002…), the open file's own name, compare, share, session.
 
 ### Playback keys
 Space play/pause, J/K/L shuttle (tap L twice for 2×), ←/→ one frame, Shift+←/→ ten frames, Home/End, I/O set loop, L-loop toggle, `[`/`]` previous/next version, ↑/↓ previous/next shot, 1–4 playback speed. Every command goes through a keymap like Locus's, so keys can be rebound.

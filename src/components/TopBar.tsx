@@ -84,10 +84,11 @@ export function TopBar({ shot, item, status, mark, compare, compareWith, onVersi
             ))}
           </div>
         </div>
-        {onEditVersions && (
-          <button className="version-edit" data-testid="edit-versions" title="Combine, separate or renumber versions" onClick={onEditVersions}>
-            Edit versions
-          </button>
+        {/* The open file by its own name, as it is in the folder. */}
+        {item.paths[0] && (
+          <span className="top-file" data-testid="file-name" title={item.paths[0]}>
+            {item.name}
+          </span>
         )}
       </div>
       <div className="top-actions">
