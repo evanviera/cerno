@@ -22,6 +22,11 @@ export function keepApart(shot: Shot): EventBody[] {
   return [put(shot.key, shot.name, everything(shot.versions))];
 }
 
+/** Undo: these shots as they were before a change. */
+export function putBack(shots: Shot[]): EventBody[] {
+  return shots.map((s) => (s.fixed ? put(s.key, s.name, everything(s.versions)) : put("", "", everything(s.versions))));
+}
+
 const stemOf = (item: MediaItem) => item.name.replace(/\.[^.]+$/, "").replace(/[\s._-]*#+$/, "");
 
 /** `item` isn't a version of `shot`: a shot of its own, and later files named like it go there too. */

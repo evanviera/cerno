@@ -412,8 +412,8 @@ body.is-resizing * {
   -webkit-app-region: no-drag;
 }
 
-/* One line high, so "Edit versions" drops out of sight when the name and the
-   versions need the room. It's still in the "⋯" menu, and a right-click away. */
+/* One line high, so the file name drops out of sight when the name and the
+   versions need the room. */
 .top-title {
   display: flex;
   flex: 1 1 0;

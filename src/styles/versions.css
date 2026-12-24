@@ -1,4 +1,4 @@
-/* Scenes and reels in names, correcting versions, and the questions at the end of the list. */
+/* Scenes and reels in names, stacks of versions in the list, and correcting them. */
 
 /* "Master · Reel 01": the name shortens before its scene or reel does. */
 .shot-name-parts {
@@ -19,11 +19,58 @@
   white-space: pre;
 }
 
-.version-edit {
-  flex: none;
+/* The open file's own name, after the versions; first to go when it's tight. */
+.top-file {
+  flex: 1 1 140px;
   height: 28px;
-  padding: 0 var(--ui-space-3);
+  min-width: 0;
+  overflow: hidden;
   color: var(--ui-text-faint);
+  font-size: var(--ui-text-xs);
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Shots or Files, above the list. */
+.list-view {
+  padding: var(--ui-space-4) var(--ui-space-4) 0;
+}
+
+/* A shot with several versions: a stack, with a button to open it. */
+.shot-row {
+  position: relative;
+  border-radius: var(--ui-radius-lg);
+}
+
+.shot-row.is-drop {
+  outline: 1px solid var(--ui-accent);
+  outline-offset: -1px;
+}
+
+.shot-row.is-stack > .shot {
+  padding-right: 28px;
+}
+
+.is-stack .shot-thumb {
+  overflow: visible;
+  box-shadow:
+    3px -3px 0 -1px var(--ui-border),
+    6px -6px 0 -2px var(--ui-surface-3);
+}
+
+.is-stack .shot-thumb img {
+  border-radius: var(--ui-radius-sm);
+}
+
+.stack-toggle {
+  position: absolute;
+  top: 50%;
+  right: var(--ui-space-2);
+  width: 24px;
+  height: 28px;
+  margin-top: -14px;
+  color: var(--ui-text-muted);
   font-size: var(--ui-text-xs);
   background: none;
   border: 0;
@@ -31,22 +78,124 @@
   cursor: pointer;
 }
 
-.version-edit:hover {
+.stack-toggle:hover {
   color: var(--ui-text-strong);
+  background: var(--ui-surface-3);
+}
+
+.stack {
+  margin: var(--ui-space-1) 0 var(--ui-space-4) 14px;
+  padding-left: var(--ui-space-4);
+  border-left: 1px solid var(--ui-border);
+}
+
+.stack-row {
+  position: relative;
+  border-radius: var(--ui-radius-sm);
+}
+
+.stack-row:hover {
   background: var(--ui-surface-hover);
 }
 
-.maybe-name {
-  padding: 0;
-  font-family: inherit;
+.stack-row.is-on {
+  background: var(--ui-surface-3);
+}
+
+.stack-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+  padding: var(--ui-space-3) var(--ui-space-4);
+  color: var(--ui-text);
+  font-size: var(--ui-text-xs);
   text-align: left;
   background: none;
   border: 0;
+  border-radius: var(--ui-radius-sm);
   cursor: pointer;
 }
 
-.maybe-name:hover {
+.stack-line {
+  display: flex;
+  gap: var(--ui-space-3);
+  align-items: center;
+}
+
+.stack-label {
   color: var(--ui-text-strong);
+  font-weight: var(--ui-weight-medium);
+}
+
+.stack-foot .link,
+.maybe-ask .link {
+  font-size: var(--ui-text-xs);
+}
+
+.stack-name,
+.stack-where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stack-name {
+  color: var(--ui-text-muted);
+}
+
+.stack-where {
+  color: var(--ui-text-faint);
+}
+
+/* Long names differ at the end, so they're shown whole, on as many lines as it takes. */
+.file-name {
+  overflow-wrap: anywhere;
+  color: var(--ui-text-strong);
+  font-size: var(--ui-text-xs);
+  font-weight: var(--ui-weight-medium);
+}
+
+.stack-out {
+  position: absolute;
+  top: 3px;
+  right: var(--ui-space-2);
+  height: 22px;
+  padding: 0 var(--ui-space-3);
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-xs);
+  background: var(--ui-surface-raised);
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.stack-row:hover .stack-out,
+.stack-out:focus-visible {
+  opacity: 1;
+}
+
+.stack-out:hover:not(:disabled) {
+  color: var(--ui-text-strong);
+}
+
+.stack-foot {
+  display: flex;
+  gap: var(--ui-space-5);
+  padding: var(--ui-space-2) var(--ui-space-4);
+  font-size: var(--ui-text-xs);
+}
+
+/* "A version of sh080_anim?", right under the file it's about. */
+.maybe-ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--ui-space-5);
+  padding: 0 var(--ui-space-3) var(--ui-space-4);
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-xs);
 }
 
 .maybe-of {
@@ -162,4 +311,9 @@
 
 .fix-other:hover {
   background: var(--ui-surface-hover);
+}
+
+/* This toast has a button in it, so unlike the others it takes clicks. */
+.toast.has-action {
+  pointer-events: auto;
 }

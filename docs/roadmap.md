@@ -127,6 +127,13 @@ Evan, Dec 21: scanning folders and subfolders has to tell a new version of a fil
 - [x] Edit versions (top bar, right-click, "⋯"): combine with another shot, separate, set the number, back to automatic. Shared through the folder, followed by later versions, and no file is renamed or moved (format 5)
 - [x] `x_v001.png`, `x_v002.png`, `x_v003.png` are three versions, not an image sequence
 
+## 0.5 Versions you can see
+
+- [x] A shot opens in the list to show which files are its versions, by their own names
+- [x] Files view: every file on its own, nothing grouped
+- [x] Drag a shot onto another to stack them, Take out, Undo
+- [x] "A version of …?" is asked right under the file
+
 ## Later
 
 - Fold Snapback in

@@ -30,6 +30,8 @@ export interface Prefs {
   muted: boolean;
   /** Shot list: newest activity first, or by name. */
   sort: "name" | "recent";
+  /** The list on the left: shots with their versions stacked, or every file on its own. */
+  listView: "shots" | "files";
   /** Guides over the frame: a matte at this shape (2.39 for 2.39:1), or none. */
   matte: number | null;
   /** How dark the matte bars are, 0–1. */
@@ -61,6 +63,7 @@ const DEFAULTS: Prefs = {
   penWidth: 0.006,
   muted: false,
   sort: "name",
+  listView: "shots",
   matte: null,
   matteOpacity: 0.85,
   guideThirds: false,
