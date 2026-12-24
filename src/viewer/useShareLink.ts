@@ -16,9 +16,9 @@ export interface LinkPlace {
   key: string;
 }
 
-/** "/s/<id>#<key>" on the review service; "?s=<id>#<key>" on the Vite dev server. */
+/** "/s/<id>#<key>" (or "/d/…", a delivery) on the review service; "?s=<id>#<key>" on the Vite dev server. */
 export function placeFrom(loc: Pick<Location, "pathname" | "search" | "hash">): LinkPlace | null {
-  const id = /^\/s\/([A-Za-z0-9_-]{16})\/?$/.exec(loc.pathname)?.[1] ?? new URLSearchParams(loc.search).get("s");
+  const id = /^\/[sd]\/([A-Za-z0-9_-]{16})\/?$/.exec(loc.pathname)?.[1] ?? new URLSearchParams(loc.search).get("s");
   const key = /^#([0-9a-f]{64})$/.exec(loc.hash)?.[1];
   return id && /^[A-Za-z0-9_-]{16}$/.test(id) && key ? { id, key } : null;
 }

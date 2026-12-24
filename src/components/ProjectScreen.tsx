@@ -28,6 +28,7 @@ import { useCorrections } from "./useCorrections.js";
 import { useLive } from "./useLive.js";
 import { useLinkSessions } from "./useLinkSessions.js";
 import { useSessionCopies } from "./useSessionCopies.js";
+import type { SendingFiles } from "./useSending";
 import type { ShareInfo } from "../lib/events";
 import { serviceUrl, sessionItems } from "../lib/live.js";
 import { SessionControls } from "./SessionControls.js";
@@ -49,10 +50,11 @@ interface Props {
   onKeys: () => void;
   onOpenFolder: () => void;
   onConfig: (c: AppConfig) => void;
+  sending: SendingFiles;
   link: { media: string; frame: number } | null;
 }
 
-export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, onSettings, onKeys, onOpenFolder, onConfig, link }: Props) {
+export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, onSettings, onKeys, onOpenFolder, onConfig, sending, link }: Props) {
   const project = useProject(backend, root, secret, config.name);
   const { shots, metas, state, me } = project;
   const [shotKey, setShotKey] = useState<string | null>(null);
@@ -456,6 +458,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
             onCompare={(mode, other) => setCompare(mode && other ? { mode, other, split: compare?.split ?? 0.5, opacity: compare?.opacity ?? 0.5, offset: compare?.offset ?? 0 } : null)}
             actions={
               <>
+                {sending.button}
                 <SessionControls live={live} links={linkSessions} />
                 <button className="btn" data-testid="share" onClick={() => setDialog("share")}>
                   {shares.job && !shares.job.made && !shares.job.error ? `Sharing ${Math.round(shares.job.p * 100)}%` : "Share"}
@@ -476,6 +479,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
                   flash={flash}
                   onEditVersions={() => versionFixes.edit(shot)}
                   onNewList={newList}
+                  onSendFiles={sending.open}
                   onOpenFolder={onOpenFolder}
                   onKeys={onKeys}
                   onSettings={onSettings}

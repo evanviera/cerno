@@ -10,6 +10,7 @@ import { FirstRun } from "./components/FirstRun.js";
 import { Settings } from "./components/Settings.js";
 import { Shortcuts } from "./components/Shortcuts.js";
 import { Dialog } from "./components/Dialog.js";
+import { useSending } from "./components/useSending.js";
 import { UpdateBar } from "./components/UpdateBar.js";
 
 export default function App() {
@@ -89,14 +90,18 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend, !!config]);
 
+  const sending = useSending({ backend, config, root: config?.recent[0]?.path ?? null, onConfig: saveConfig });
+  const { open: sendFiles } = sending;
+
   useEffect(() => {
     if (!backend) return;
     return backend.on("menu", (cmd) => {
       if (cmd === "open-folder") void pick();
+      if (cmd === "send-files") sendFiles();
       if (cmd === "settings") setSettings(true);
       if (cmd === "shortcuts") setKeys(true);
     });
-  }, [backend, pick]);
+  }, [backend, pick, sendFiles]);
 
   if (!backend || !config || !secret) return <div className="boot" />;
 
@@ -123,6 +128,7 @@ export default function App() {
           onSettings={() => setSettings(true)}
           onKeys={() => setKeys(true)}
           onOpenFolder={() => void pick()}
+          sending={sending}
           onConfig={saveConfig}
           link={link}
         />
@@ -142,6 +148,7 @@ export default function App() {
           </div>
         </Dialog>
       )}
+      {sending.dialog}
       <UpdateBar backend={backend} />
     </>
   );

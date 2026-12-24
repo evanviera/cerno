@@ -1,6 +1,6 @@
 use crate::{check, copies, ffmpeg, hash, ids, is_openable_link, pairing, parse_media_path, parse_range, percent_decode, proxy, scan, store, watch};
 use base64::Engine;
-use std::fs;
+use std::fs::{self, File};
 use std::path::Path;
 
 const SECRET: &str = "0101010101010101010101010101010101010101010101010101010101010101";
@@ -570,4 +570,35 @@ fn a_file_exported_over_itself_finds_its_latest_copies() {
         fs::write(d.join("meta.json"), format!(r#"{{"id":"{id}","madeAt":{made},"source":{{"name":"x.mov","size":5,"path":"x.mov"}}}}"#)).unwrap();
     }
     assert_eq!(ids::from_copies(&ids::copies_index(dir.path()), "x.mov", 5), "bbbbbbbbbbbbbbbb");
+}
+
+#[test]
+fn only_picked_files_can_be_sent_and_only_unchanged() {
+    use crate::sends;
+    let config = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("master.mov");
+    let other = dir.path().join("private.txt");
+    fs::write(&file, b"0123456789").unwrap();
+    fs::write(&other, b"no").unwrap();
+    let path = file.to_string_lossy().into_owned();
+    assert!(sends::read(config.path(), &path, 0, 10).is_err());
+
+    let picked = sends::pick(config.path(), &[file.clone(), dir.path().to_path_buf()]).unwrap();
+    assert_eq!(picked.len(), 1, "folders are left out");
+    assert_eq!((picked[0].name.as_str(), picked[0].size, picked[0].local), ("master.mov", 10, true));
+    assert_eq!(sends::read(config.path(), &path, 2, 3).unwrap(), b"234");
+    assert_eq!(sends::read(config.path(), &path, 8, 100).unwrap(), b"89");
+    assert_eq!(sends::read(config.path(), &path, 50, 5).unwrap(), b"");
+    assert!(sends::read(config.path(), &other.to_string_lossy(), 0, 2).is_err());
+
+    // Changed, even to the same length: sealing it again would be unsafe.
+    fs::write(&file, b"9876543210").unwrap();
+    File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+    assert!(sends::read(config.path(), &path, 0, 10).unwrap_err().contains("changed"));
+
+    sends::pick(config.path(), &[file]).unwrap();
+    assert_eq!(sends::read(config.path(), &path, 0, 2).unwrap(), b"98");
+    sends::forget(config.path(), &[path.clone()]).unwrap();
+    assert!(sends::read(config.path(), &path, 0, 2).is_err());
 }

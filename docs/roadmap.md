@@ -134,6 +134,17 @@ Evan, Dec 21: scanning folders and subfolders has to tell a new version of a fil
 - [x] Drag a shot onto another to stack them, Take out, Undo
 - [x] "A version of …?" is asked right under the file
 
+## Send files
+
+Evan, Dec 24: give a client a download link for a big file or a folder of EXRs, without a review link and without Google Drive's trouble with big downloads. Sealed by default, a plain link as an option.
+
+- [x] Send files (⋯, or File › Send Files…): pick files, get a link; the upload carries on after a drop or a restart
+- [x] The client's page: carries on after a lost connection, a sleeping computer or a closed tab, and checks every piece
+- [x] Allow download tools: a plain link with byte ranges, off by default
+- [x] Downloaded in full, counted
+- [ ] Folders and image sequences: written as a folder where the browser can, one zip elsewhere
+- [ ] Deliveries on the Client links page, seen by the whole team
+
 ## Later
 
 - Fold Snapback in

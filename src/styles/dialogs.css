@@ -307,3 +307,27 @@
   transform: translateX(-50%);
   pointer-events: none;
 }
+
+/* Send files: what this computer sent. */
+.sent {
+  padding: var(--ui-space-3) 0;
+  border-bottom: 1px solid var(--ui-border-soft);
+}
+
+.sent:last-of-type {
+  border-bottom: 0;
+}
+
+.sent p {
+  margin: 0;
+}
+
+.sent .progress {
+  margin: 0 0 var(--ui-space-3);
+}
+
+.share-form textarea.field {
+  height: auto;
+  padding: var(--ui-space-3) var(--ui-space-4);
+  resize: vertical;
+}

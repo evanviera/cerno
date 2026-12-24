@@ -1,6 +1,6 @@
 import { rangeSource, type ByteSource } from "./player/bytes.js";
 import type { Upgrade } from "./lib/reviewable";
-import type { AppConfig, FileEntry, MediaCheck, MediaKind, ProxyProgress, QueuedJob } from "./types";
+import type { AppConfig, FileEntry, MediaCheck, MediaKind, PickedFile, ProxyProgress, QueuedJob } from "./types";
 import { mockBackend } from "./lib/mockBackend.js";
 
 export interface ProxyJob {
@@ -70,6 +70,12 @@ export interface Backend {
   saveAs(name: string, bytes: Uint8Array): Promise<boolean>;
   /** Write a new file into a folder (a frame for Locus). Returns its path. Never overwrites. */
   writeInto(dir: string, name: string, bytes: Uint8Array): Promise<string>;
+  /** Files to send to a client, picked by the person from anywhere on this computer. */
+  pickFiles(root: string | null): Promise<PickedFile[]>;
+  /** Bytes of a picked file. Fails if it changed since it was picked (its size or date). */
+  readPicked(path: string, offset: number, length: number): Promise<Uint8Array>;
+  /** Done with these: they can't be read any more. */
+  forgetPicked(paths: string[]): Promise<void>;
   /** Forme pairing: another app's card on this computer. */
   pairingCard(app: string): Promise<string | null>;
   writePairingCard(text: string): Promise<void>;
@@ -132,6 +138,9 @@ async function tauriBackend(): Promise<Backend> {
     openOriginal: (root, path) => invoke("open_original", { root, path }),
     saveAs: (name, bytes) => invoke("save_as", bytes, { headers: { "x-name": encodeURIComponent(name) } }),
     writeInto: (dir, name, bytes) => invoke("write_into", bytes, { headers: { "x-dir": encodeURIComponent(dir), "x-name": encodeURIComponent(name) } }),
+    pickFiles: (root) => invoke("pick_files", { root }),
+    readPicked: async (path, offset, length) => new Uint8Array(await invoke<ArrayBuffer>("read_picked", { path, offset, length })),
+    forgetPicked: (paths) => invoke("forget_picked", { paths }),
     pairingCard: (app) => invoke("pairing_card", { app }),
     writePairingCard: (text) => invoke("write_pairing_card", { text }),
     leaveNote: (app, text) => invoke("leave_note", { app, text }),

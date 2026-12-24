@@ -24,7 +24,7 @@ interface Props {
   onPost?: (s: ShareInfo) => void;
 }
 
-function SignIn({ backend, config, onConfig }: Pick<Props, "backend" | "config" | "onConfig">) {
+export function SignIn({ backend, config, onConfig }: Pick<Props, "backend" | "config" | "onConfig">) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);

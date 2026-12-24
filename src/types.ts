@@ -10,6 +10,17 @@ export interface FileEntry {
   local: boolean;
 }
 
+/** A file the person picked to send. */
+export interface PickedFile {
+  path: string;
+  name: string;
+  size: number;
+  /** Modified time, ms. */
+  mtime: number;
+  /** False when it's online only: it downloads as it's sent. */
+  local: boolean;
+}
+
 export type MediaKind = "video" | "image" | "sequence";
 
 /** One reviewable thing: a video file, a still, or a numbered image sequence. */

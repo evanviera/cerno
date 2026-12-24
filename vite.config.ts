@@ -8,12 +8,12 @@ const { version } = JSON.parse(readFileSync(new URL("./package.json", import.met
 // Two pages: the desktop app (index.html) and the client viewer that the
 // review service hosts for share links (viewer.html, built to dist-viewer/
 // with `vite build --mode viewer`).
-// On the dev server, /s/<id> opens the viewer, as it does on the review service.
+// On the dev server, /s/<id> (and /d/<id>, a delivery) opens the viewer, as they do on the review service.
 const linkPages: Plugin = {
   name: "cerno-link-pages",
   configureServer(server) {
     server.middlewares.use((req, _res, next) => {
-      if (req.url && /^\/s\/[A-Za-z0-9_-]{16}\/?(\?|$)/.test(req.url)) req.url = "/viewer.html";
+      if (req.url && /^\/[sd]\/[A-Za-z0-9_-]{16}\/?(\?|$)/.test(req.url)) req.url = "/viewer.html";
       next();
     });
   }

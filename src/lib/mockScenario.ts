@@ -123,3 +123,18 @@ export function mockMaker(emit: (event: string, payload: unknown) => void) {
     order: () => line
   };
 }
+
+/** Two files to send, the same bytes every time: a 70 MB "master" and a small one. */
+export const mockPicked = {
+  files: [
+    { path: "/demo/exports/Lamplight_master_v012.mov", name: "Lamplight_master_v012.mov", size: 70 * 1024 ** 2 + 123, mtime: 1797340000000, local: true },
+    { path: "/demo/exports/Credits.pdf", name: "Credits.pdf", size: 40_000, mtime: 1797340000000, local: true }
+  ],
+  read(path: string, offset: number, length: number): Uint8Array {
+    const size = this.files.find((f) => f.path === path)?.size ?? 0;
+    const out = new Uint8Array(Math.max(0, Math.min(length, size - offset)));
+    // Every byte depends on where it is, so a piece in the wrong place shows.
+    for (let i = 0; i < out.length; i += 1) out[i] = Math.imul(offset + i, 2654435761) >>> 24;
+    return out;
+  }
+};
