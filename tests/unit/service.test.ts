@@ -33,7 +33,11 @@ describe("review service", () => {
     expect((await call(store, `/api/shares/${id}`)).status).toBe(404);
     expect((await call(store, `/api/shares/${id}/files/manifest?part=0`, { method: "PUT", body: new Uint8Array(10) })).status).toBe(403);
     expect((await call(store, `/api/shares/${id}/files/manifest?part=1`, { method: "PUT", headers: auth, body: new Uint8Array(10) })).status).toBe(400);
-    for (const [part, n] of [[0, 600], [1, 400]]) expect((await call(store, `/api/shares/${id}/files/manifest?part=${part}`, { method: "PUT", headers: auth, body: new Uint8Array(n).fill(part + 1) })).status).toBe(200);
+    for (const [part, n] of [
+      [0, 600],
+      [1, 400]
+    ])
+      expect((await call(store, `/api/shares/${id}/files/manifest?part=${part}`, { method: "PUT", headers: auth, body: new Uint8Array(n).fill(part + 1) })).status).toBe(200);
     expect((await call(store, `/api/shares/${id}/files/0123456789abcdef.review.mp4?part=0`, { method: "PUT", headers: auth, body: new Uint8Array(5000) })).status).toBe(413);
     expect((await call(store, `/api/shares/${id}/ready`, { method: "POST", headers: auth })).status).toBe(200);
     const info = (await (await call(store, `/api/shares/${id}`)).json()) as { files: { name: string; size: number }[] };
@@ -54,7 +58,36 @@ describe("review service", () => {
     await call(store, `/api/shares/${id}/notes`, { method: "POST", headers: auth, body: JSON.stringify({ box: "dGVhbQ==" }) });
     expect((await call(store, `/api/shares/${id}/notes`, { method: "POST", body: JSON.stringify({ box: "not base64!" }) })).status).toBe(400);
     const { notes } = (await (await call(store, `/api/shares/${id}/notes?after=0`)).json()) as { notes: { seq: number; team?: boolean }[] };
-    expect(notes.map((n) => [n.seq, !!n.team])).toEqual([[1, false], [2, true]]);
+    expect(notes.map((n) => [n.seq, !!n.team])).toEqual([
+      [1, false],
+      [2, true]
+    ]);
+  });
+
+  it("counts openings, and tells only the team", async () => {
+    const store = new MemoryStore();
+    const team = "ab".repeat(16);
+    const { id, token } = await make(store, { team });
+    const auth = { authorization: `Bearer ${token}` };
+    const opens = (who?: string) => call(store, `/api/shares/${id}/opens`, who ? { headers: { authorization: `Bearer ${who}` } } : {});
+    expect((await call(store, `/api/shares/${id}/opens`, { method: "POST" })).status).toBe(404); // not ready
+    await call(store, `/api/shares/${id}/files/manifest`, { method: "PUT", headers: auth, body: new Uint8Array(10) });
+    await call(store, `/api/shares/${id}/ready`, { method: "POST", headers: auth });
+    expect(await (await opens(team)).json()).toEqual({ opens: { count: 0, last: 0 } });
+    for (let i = 0; i < 2; i += 1) expect((await call(store, `/api/shares/${id}/opens`, { method: "POST" })).status).toBe(200);
+    const got = (await (await opens(team)).json()) as { opens: { count: number; last: number } };
+    expect(got.opens.count).toBe(2);
+    expect(got.opens.last).toBeGreaterThan(0);
+    expect((await opens(token)).status).toBe(200);
+    expect((await opens()).status).toBe(403);
+    expect((await opens("cd".repeat(16))).status).toBe(403);
+    // Not in what anyone with the link can ask for.
+    expect(await (await call(store, `/api/shares/${id}`)).json()).not.toHaveProperty("opens");
+    // A link from before openings were counted says so.
+    delete store.recs.get(id)!.opens;
+    expect(await (await opens(team)).json()).toEqual({ opens: null });
+    await call(store, `/api/shares/${id}/opens`, { method: "POST" });
+    expect(await (await opens(team)).json()).toMatchObject({ opens: { count: 1, partial: true } });
   });
 
   it("refuses bad signatures, expired links and strangers' deletes", async () => {
@@ -98,7 +131,11 @@ describe("review service", () => {
     const auth = { authorization: `Bearer ${token}` };
     const name = "0123456789abcdef.audio.m4a";
     await call(store, `/api/shares/${id}/files/manifest`, { method: "PUT", headers: auth, body: new Uint8Array(10) });
-    for (const [part, n] of [[0, 600], [1, 400]]) await call(store, `/api/shares/${id}/files/${name}?part=${part}`, { method: "PUT", headers: auth, body: new Uint8Array(n).fill(part + 1) });
+    for (const [part, n] of [
+      [0, 600],
+      [1, 400]
+    ])
+      await call(store, `/api/shares/${id}/files/${name}?part=${part}`, { method: "PUT", headers: auth, body: new Uint8Array(n).fill(part + 1) });
     await call(store, `/api/shares/${id}/ready`, { method: "POST", headers: auth });
     const res = await call(store, `/api/shares/${id}/files/${name}`, { headers: { range: "bytes=598-602" } });
     expect(res.status).toBe(206);
