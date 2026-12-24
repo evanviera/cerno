@@ -1,6 +1,7 @@
 import { rangeSource } from "../player/bytes.js";
 import type { Backend } from "../ipc";
 import type { AppConfig, FileEntry } from "../types";
+import type { FolderCheck } from "./folders";
 import { extraFiles, extraIds, mockPicked, mockChecks, mockCloud, mockMaker, tellApart } from "./mockScenario.js";
 
 // The browser build's stand-in for the native side: the demo project in
@@ -30,6 +31,33 @@ function randomHex(n: number) {
   return [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** The demo folder is a project from the start; any other is one once it's been set up. */
+async function projectText(root: string): Promise<string | null> {
+  const saved = get(`file:${root}:cerno-data/project.json`);
+  if (saved !== null || root !== DEMO_ROOT) return saved;
+  const p = (await demo()).project;
+  return p ? JSON.stringify(p) : null;
+}
+
+/** folders.rs in small: "gone" folders are missing, "half" ones still syncing, and the demo project is found above or below. */
+async function folderAt(path: string): Promise<FolderCheck> {
+  const at = async (p: string) => {
+    const info = JSON.parse((await projectText(p)) ?? "null") as { id: string; name: string; createdBy?: string } | null;
+    return { path: p, name: info?.name ?? p.split("/").pop()!, id: info?.id ?? "", by: info?.createdBy ?? "", ready: !!info };
+  };
+  const { ready, ...project } = await at(path);
+  const found: FolderCheck = { state: "ready", project, inside: null, below: [], others: [] };
+  if (path.includes("gone")) return { ...found, state: "missing" };
+  if (ready) return found;
+  const { ready: _r, ...near } = await at(DEMO_ROOT);
+  return {
+    ...found,
+    state: path.includes("half") ? "syncing" : "new",
+    inside: path.startsWith(`${DEMO_ROOT}/`) ? near : null,
+    below: DEMO_ROOT.startsWith(`${path}/`) ? [{ ...near, by: "Gabe" }] : []
+  };
+}
+
 export function mockBackend(): Backend {
   const listeners = new Map<string, Set<(p: unknown) => void>>();
   const emit = (event: string, payload: unknown) => listeners.get(event)?.forEach((h) => h(payload));
@@ -56,8 +84,22 @@ export function mockBackend(): Backend {
       set("config", JSON.stringify(config));
     },
     async pickFolder() {
-      return DEMO_ROOT;
+      // Tests queue folders to pick (window.cernoPick) that behave as mockFolders says.
+      return (window as unknown as { cernoPick?: string[] }).cernoPick?.shift() ?? DEMO_ROOT;
     },
+    async checkFolder(path) {
+      return folderAt(path);
+    },
+    async recentProjects(list) {
+      return Promise.all(list.map(async (p) => folderAt(p).then((c) => (c.state === "missing" ? null : c.project))));
+    },
+    async renameProject(path, name) {
+      const rel = "cerno-data/project.json";
+      set(`file:${path}:${rel}`, JSON.stringify({ ...JSON.parse((await projectText(path)) ?? "{}"), name }));
+      emit("folder-changed", [rel]);
+      return (await folderAt(path)).project;
+    },
+    async revealFolder() {},
     async scan() {
       return [...(await demo()).files, ...extraFiles()];
     },
@@ -82,12 +124,7 @@ export function mockBackend(): Backend {
       cloud.stop();
     },
     async readText(root, rel) {
-      const saved = get(`file:${root}:${rel}`);
-      if (saved === null && rel === "cerno-data/project.json" && root === DEMO_ROOT) {
-        const p = (await demo()).project;
-        return p ? JSON.stringify(p) : null;
-      }
-      return saved;
+      return rel === "cerno-data/project.json" ? projectText(root) : get(`file:${root}:${rel}`);
     },
     async writeText(root, rel, text) {
       set(`file:${root}:${rel}`, text);

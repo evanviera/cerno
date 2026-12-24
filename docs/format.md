@@ -10,7 +10,7 @@ The AGENTS.md that Cerno writes into every `cerno-data/` folder is the reference
 <review folder>/
   sh010/sh010_anim_v001.mov      originals, never touched
   cerno-data/
-    project.json                 { format, id, name, live, createdAt }, written once
+    project.json                 { format, id, name, live, createdAt, createdBy? }
     AGENTS.md
     media/<id16>/                review.mp4, scrub.mp4, audio.m4a, wave.bin, poster.jpg, strip.jpg, still.jpg, meta.json, claim-<device16>.json
     notes/<pub16>.jsonl          one computer's signed events, append only
@@ -23,7 +23,8 @@ The AGENTS.md that Cerno writes into every `cerno-data/` folder is the reference
 - `wave.bin` is the sound's waveform for the timeline (`"wave": true` in meta.json, format 4): one byte per bucket, the square root of the bucket's peak level scaled to 0–255, buckets spread evenly over the item at 50 a second (at least 512, at most 8192). It's read from 4 kHz mono, so it's small (8 KB at most). Copies made before 0.2 have none; a computer that has the review copy or audio.m4a on disk adds one later, under a claim.
 - meta.json's `source` is `{ name, size, path, mtime, hash }` (`mtime` and `hash` since format 6; see Content ids). A computer where the original is online only (Drive's streaming mode) can't read it for its id, so it looks for a meta.json with the same `path` and `size` (or `name` and `size`, if the file moved) and plays those copies. The player reads review copies a GOP at a time (byte ranges through `cmedia://`), so a feature-length cut never sits in memory.
 - A claim is refreshed every 30 seconds while ffmpeg runs and counts as stale after 3 minutes. Another computer takes over only a stale claim, and only for a file it has locally.
-- Rust refuses writes outside `cerno-data/`, refuses to overwrite `project.json`, and appends only to this computer's own notes file.
+- `project.json` is written when someone sets the folder up (never just by opening it). After that only `name` changes, when someone renames the project for everyone (`folders::rename`). `createdBy` (format 7) is the name of the person who set it up.
+- Rust refuses writes outside `cerno-data/`, refuses to replace `project.json`, and appends only to this computer's own notes file.
 
 ### Shots and versions
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { hintFragment } from "../../src/lib/folders.js";
 import { cernoCard, cernoLink, limnNote, limnTargets, parseCernoLink, projectPaths, webLink } from "../../src/lib/pairing.js";
 
 // Forme pairing (docs/forme-pairing.md): what Cerno reads from other apps' cards, and the notes it leaves.
@@ -8,11 +9,17 @@ const media = "3f9c0a7e12b45d68";
 
 describe("links to a frame", () => {
   it("reads back what it writes, and only that", () => {
-    expect(parseCernoLink(cernoLink(project, media, 112))).toEqual({ project, media, frame: 112 });
-    expect(parseCernoLink(cernoLink(project, media))).toEqual({ project, media, frame: 0 });
+    expect(parseCernoLink(cernoLink(project, media, 112))).toEqual({ project, media, frame: 112, hint: null });
+    expect(parseCernoLink(cernoLink(project, media))).toEqual({ project, media, frame: 0, hint: null });
     expect(parseCernoLink(`cerno://open/${project}/../${media}`)).toBeNull();
     expect(webLink(project, media, 112)).toBe(`https://forme.md/open/cerno/${project}/${media}?frame=112`);
     expect(webLink(project, media, 0)).toBe(`https://forme.md/open/cerno/${project}/${media}`);
+  });
+
+  it("carries what the project is called and where it lives", () => {
+    const hint = hintFragment("Sky Series", "/Users/evan/Dropbox/Sky Series");
+    expect(webLink(project, media, 112, hint)).toBe(`https://forme.md/open/cerno/${project}/${media}?frame=112#name=Sky+Series&in=Dropbox%2FSky+Series`);
+    expect(parseCernoLink(cernoLink(project, media, 112) + hint)).toEqual({ project, media, frame: 112, hint: { name: "Sky Series", place: "Dropbox › Sky Series" } });
   });
 
   it("finds a project's folder from Cerno's card", () => {

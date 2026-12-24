@@ -143,6 +143,15 @@ Evan, Dec 24: is there a way to see which links have been published for clients?
 - [x] Clients' notes counted per link and version, one click from there to the version
 - [x] Taking a link down says so if the service couldn't be reached, instead of listing it as gone
 
+## Folders as projects
+
+Evan, Dec 24: a teammate can't tell which plain folder to open in which app.
+
+- [x] Opening a folder that isn't set up asks first, with a name for the project; nothing is written until then
+- [x] The team's project is offered when it's right above or below the folder picked, and a half-synced one isn't set up twice
+- [x] Projects (click the project's name, or File › Projects): by name with a short location, renamed for the whole team, folders that moved can be located
+- [x] A copied link says what the project is called and where it lives, for people who haven't opened it
+
 ## Send files
 
 Evan, Dec 24: give a client a download link for a big file or a folder of EXRs, without a review link and without Google Drive's trouble with big downloads. Sealed by default, a plain link as an option.

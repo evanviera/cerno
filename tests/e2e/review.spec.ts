@@ -195,8 +195,8 @@ test("a link opens its frame once, copies as a web link, and says so when the fo
   await page.getByTestId("more").click();
   await page.getByRole("button", { name: "Copy link to this frame" }).click();
   await expect(page.locator(".toast")).toHaveText("Link copied");
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`https://forme.md/open/cerno/${project}/${other}?frame=13`);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`https://forme.md/open/cerno/${project}/${other}?frame=13#name=Lamplight+shots`);
 
   await page.goto(`/?link=${encodeURIComponent("cerno://open/project_00000000000000ff/3f9c0a7e12b45d68?frame=1")}`);
-  await expect(page.getByRole("dialog", { name: "That review folder isn't here yet" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "That project isn't here yet" })).toBeVisible();
 });

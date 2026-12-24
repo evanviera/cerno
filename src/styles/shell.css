@@ -83,11 +83,34 @@ body.is-resizing * {
 }
 
 .side-title {
-  overflow: hidden;
+  display: flex;
+  gap: var(--ui-space-3);
+  align-items: center;
+  min-width: 0;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  margin-left: calc(-1 * var(--ui-space-3));
   color: var(--ui-text-strong);
+  font: inherit;
   font-weight: var(--ui-weight-semibold);
+  background: none;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.side-title:hover {
+  background: var(--ui-surface-2);
+}
+
+.side-title span {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.side-title svg {
+  flex: none;
 }
 
 .side-search {

@@ -50,6 +50,7 @@ interface Props {
   setPrefs: (p: Partial<Prefs>) => void;
   onSettings: () => void;
   onKeys: () => void;
+  /** The projects opened here, and opening another folder. */
   onOpenFolder: () => void;
   onConfig: (c: AppConfig) => void;
   sending: SendingFiles;
@@ -405,6 +406,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
       {prefs.showList ? (
         <ShotList
           title={title}
+          onProjects={onOpenFolder}
           shots={shots}
           state={state}
           progress={project.progress}
@@ -490,7 +492,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
             <span className="top-shot">{title}</span>
             <div className="top-actions">
               <button className="btn" onClick={onOpenFolder}>
-                Open another folder…
+                Projects…
               </button>
               <button className="btn" onClick={onSettings}>
                 Settings…

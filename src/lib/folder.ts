@@ -3,10 +3,10 @@ import { bytesToHex, randomBytes } from "@noble/hashes/utils.js";
 // Where Cerno keeps things inside a review folder. A visible folder, not a
 // dot-folder: some Drive setups sync dot-folders badly (Atrium learned this).
 // Each computer writes only its own notes and people files; project.json is
-// written once by the first computer and then only read.
+// written once, when someone sets the folder up, and after that only its name changes.
 
 export const DATA_DIR = "cerno-data";
-export const FORMAT_VERSION = 6;
+export const FORMAT_VERSION = 7;
 
 export const paths = {
   project: `${DATA_DIR}/project.json`,
@@ -28,10 +28,12 @@ export interface ProjectFile {
   /** Key for the project's live room. Anyone with the folder can join a session. */
   live: string;
   createdAt: number;
+  /** Who set the folder up (format 7), to help teammates recognize it. */
+  createdBy?: string;
 }
 
-export function newProject(name: string): ProjectFile {
-  return { format: FORMAT_VERSION, id: `project_${bytesToHex(randomBytes(8))}`, name, live: bytesToHex(randomBytes(32)), createdAt: Date.now() };
+export function newProject(name: string, by = ""): ProjectFile {
+  return { format: FORMAT_VERSION, id: `project_${bytesToHex(randomBytes(8))}`, name, live: bytesToHex(randomBytes(32)), createdAt: Date.now(), ...(by && { createdBy: by }) };
 }
 
 export function parseProject(text: string | null): ProjectFile | null {
@@ -57,7 +59,8 @@ never modified. Format version ${FORMAT_VERSION}.
 
 ## Layout
 
-- \`project.json\`: { format, id, name, live, createdAt }. Written once. \`live\` is a secret key for live sessions; don't copy it anywhere.
+- \`project.json\`: { format, id, name, live, createdAt, createdBy? }. Written when someone sets the folder up; after that only
+  \`name\` changes, when someone renames the project for the team. \`live\` is a secret key for live sessions; don't copy it anywhere.
 - \`media/<id>/\`: review proxies made by the computer that added the file.
   \`<id>\` is a content id: 16 hex chars of xxh3 over the file size, the first MiB and the last MiB
   (sequences: over the frame count and the first and last frames). Renamed or moved files keep it.
