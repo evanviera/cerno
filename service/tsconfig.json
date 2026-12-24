@@ -9,5 +9,5 @@
     "noEmit": true,
     "types": ["@cloudflare/workers-types"]
   },
-  "include": ["worker.ts", "core.ts"]
+  "include": ["worker.ts", "core.ts", "delivery.ts"]
 }

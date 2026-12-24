@@ -178,7 +178,7 @@ export async function chunkOpener(key: Uint8Array, name: string, l: SealedLayout
 }
 
 /** Bytes that arrive in pieces, taken out in exact lengths. */
-class Pending {
+export class Pending {
   private parts: Uint8Array[] = [];
   length = 0;
 
@@ -237,6 +237,36 @@ export async function* sealStream(read: (offset: number, length: number) => Prom
     }
   }
   if (out.length) yield out.take(out.length);
+}
+
+/**
+ * Any stretch of whole chunks of a sealed file, made on its own: chunks
+ * [first, first + plain / CHUNK), after the header if they're the first. The
+ * same `base` always seals the same bytes the same way, so an upload can carry
+ * on where it stopped. Never use one `base` and key for bytes that changed.
+ */
+export async function sealChunks(plain: Uint8Array, first: number, total: number, key: Uint8Array, name: string, base: Uint8Array): Promise<Uint8Array> {
+  const k = await aesKey(key, "encrypt");
+  const chunks = Math.max(1, Math.ceil(total / CHUNK));
+  const count = Math.max(1, Math.ceil(plain.length / CHUNK));
+  const head = first === 0 ? HEADER : 0;
+  const out = new Uint8Array(head + plain.length + count * TAG);
+  if (head) {
+    out.set(MAGIC);
+    out.set(base, 4);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(12, CHUNK);
+    dv.setBigUint64(16, BigInt(total));
+  }
+  await Promise.all(
+    Array.from({ length: count }, async (_, n) => {
+      const i = first + n;
+      const part = plain.subarray(n * CHUNK, (n + 1) * CHUNK) as Uint8Array<ArrayBuffer>;
+      const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonceFor(base, i), additionalData: aad(name, i, i === chunks - 1) }, k, part);
+      out.set(new Uint8Array(ct), head + n * (CHUNK + TAG));
+    })
+  );
+  return out;
 }
 
 /**

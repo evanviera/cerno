@@ -37,7 +37,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         app,
         "File",
         true,
-        &[&item(app, "cerno:open-folder", "Open Review Folder…", Some("CmdOrCtrl+O"))?, &item(app, "cerno:projects", "Projects…", Some("CmdOrCtrl+Shift+O"))?, &PredefinedMenuItem::separator(app)?, &PredefinedMenuItem::close_window(app, None)?],
+        &[&item(app, "cerno:open-folder", "Open Review Folder…", Some("CmdOrCtrl+O"))?, &item(app, "cerno:projects", "Projects…", Some("CmdOrCtrl+Shift+O"))?, &item(app, "cerno:send-files", "Send Files…", None)?, &PredefinedMenuItem::separator(app)?, &PredefinedMenuItem::close_window(app, None)?],
     )?;
     let edit_menu = Submenu::with_items(
         app,

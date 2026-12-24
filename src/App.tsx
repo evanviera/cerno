@@ -7,6 +7,7 @@ import { ProjectScreen } from "./components/ProjectScreen.js";
 import { FirstRun } from "./components/FirstRun.js";
 import { Settings } from "./components/Settings.js";
 import { Shortcuts } from "./components/Shortcuts.js";
+import { useSending } from "./components/useSending.js";
 import { useFolders } from "./components/useFolders.js";
 import { UpdateBar } from "./components/UpdateBar.js";
 
@@ -48,15 +49,19 @@ export default function App() {
   const folders = useFolders(backend, config, saveConfig);
   const { pick, showProjects } = folders;
 
+  const sending = useSending({ backend, config, root: folders.root, onConfig: saveConfig });
+  const { open: sendFiles } = sending;
+
   useEffect(() => {
     if (!backend) return;
     return backend.on("menu", (cmd) => {
       if (cmd === "open-folder") pick();
       if (cmd === "projects") showProjects();
+      if (cmd === "send-files") sendFiles();
       if (cmd === "settings") setSettings(true);
       if (cmd === "shortcuts") setKeys(true);
     });
-  }, [backend, pick, showProjects]);
+  }, [backend, pick, showProjects, sendFiles]);
 
   if (!backend || !config || !secret || !folders.settled) return <div className="boot" />;
 
@@ -86,6 +91,7 @@ export default function App() {
           onSettings={() => setSettings(true)}
           onKeys={() => setKeys(true)}
           onOpenFolder={showProjects}
+          sending={sending}
           onConfig={saveConfig}
           link={folders.link}
         />
@@ -93,6 +99,7 @@ export default function App() {
       {settings && <Settings config={config} prefs={prefs} onConfig={saveConfig} onPrefs={setPrefs} onClose={() => setSettings(false)} />}
       {keys && <Shortcuts onClose={() => setKeys(false)} />}
       {folders.dialogs}
+      {sending.dialog}
       <UpdateBar backend={backend} />
     </>
   );

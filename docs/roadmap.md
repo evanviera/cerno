@@ -152,6 +152,17 @@ Evan, Dec 24: a teammate can't tell which plain folder to open in which app.
 - [x] Projects (click the project's name, or File › Projects): by name with a short location, renamed for the whole team, folders that moved can be located
 - [x] A copied link says what the project is called and where it lives, for people who haven't opened it
 
+## Send files
+
+Evan, Dec 24: give a client a download link for a big file or a folder of EXRs, without a review link and without Google Drive's trouble with big downloads. Sealed by default, a plain link as an option.
+
+- [x] Send files (⋯, or File › Send Files…): pick files, get a link; the upload carries on after a drop or a restart
+- [x] The client's page: carries on after a lost connection, a sleeping computer or a closed tab, and checks every piece
+- [x] Allow download tools: a plain link with byte ranges, off by default
+- [x] Downloaded in full, counted
+- [x] Folders and image sequences: written straight into a folder in Chrome and Edge, one zip elsewhere
+- [ ] Deliveries on the Client links page, seen by the whole team
+
 ## Later
 
 - Fold Snapback in

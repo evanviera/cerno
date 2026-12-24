@@ -288,3 +288,53 @@
   transform: translateX(-50%);
   pointer-events: none;
 }
+
+/* Send files: a file, or something sent. */
+.send-row {
+  display: flex;
+  gap: var(--ui-space-5);
+  align-items: center;
+  height: 32px;
+  font-size: var(--ui-text-sm);
+}
+
+.send-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.send-row .faint {
+  font-size: var(--ui-text-xs);
+}
+
+/* Send files: choosing files or a folder. */
+.send-pick {
+  display: flex;
+  gap: var(--ui-space-4);
+}
+
+/* Send files: what this computer sent. */
+.sent {
+  padding: var(--ui-space-3) 0;
+  border-bottom: 1px solid var(--ui-border-soft);
+}
+
+.sent:last-of-type {
+  border-bottom: 0;
+}
+
+.sent p {
+  margin: 0;
+}
+
+.sent .progress {
+  margin: 0 0 var(--ui-space-3);
+}
+
+.share-form textarea.field {
+  height: auto;
+  padding: var(--ui-space-3) var(--ui-space-4);
+  resize: vertical;
+}

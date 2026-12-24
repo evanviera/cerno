@@ -1,10 +1,12 @@
 import { bytesToHex, randomBytes } from "@noble/hashes/utils.js";
 import { verifyAttestation, verifyText } from "../src/lib/account.js";
+import { deliveryOf, isWhole, withPart } from "./delivery.js";
 
 // The review service's whole job, shared by the Cloudflare Worker
 // (service/worker.ts) and the local dev server (service/dev-server.ts):
 //   - live rooms: forward sealed messages between the people in a room, keep nothing
 //   - client links: hold sealed review copies and sealed client notes until the link expires
+//   - deliveries: hold files for a client to download, sealed too unless the sender asked for a plain link (delivery.ts)
 // It never sees a key, a frame, a shot name or a note.
 
 /** One link: a feature-length cut's review copies are about 5 GB. */
@@ -21,7 +23,7 @@ const MAX_SKEW_MS = 10 * 60_000;
 
 export const ID = /^[A-Za-z0-9_-]{16}$/;
 export const ROOM = /^[0-9a-f]{32}$/;
-export const FILE = /^(manifest|[0-9a-f]{16}\.(review\.mp4|scrub\.mp4|audio\.m4a|poster\.jpg|still\.jpg))$/;
+export const FILE = /^(manifest|[0-9a-f]{16}\.(review\.mp4|scrub\.mp4|audio\.m4a|poster\.jpg|still\.jpg)|data\.\d{1,4})$/;
 /** A project's name for itself here: a hash of a key only its folder has (src/lib/share.ts teamOf). */
 export const TEAM = /^[0-9a-f]{32}$/;
 
@@ -38,6 +40,12 @@ export interface ShareRecord {
   size: number;
   ready: boolean;
   createdAt: number;
+  /** Files to download rather than versions to review. */
+  kind?: "delivery";
+  /** A delivery anyone with its plain link can download with any tool: the files' names (data.0, data.1...). These aren't sealed. */
+  plain?: string[];
+  /** Times a client's browser had every file, and the last time. */
+  got?: { count: number; last: number };
   /** Times a client's browser opened it, and the last time. Unset on links made before openings were counted. */
   opens?: Opens;
   /** File name -> the size of each uploaded part. Files go up in parts of up to PART_BYTES. */
@@ -46,7 +54,8 @@ export interface ShareRecord {
 
 /** Workers take request bodies up to 100 MB, so the app uploads big files in parts. */
 export const PART_BYTES = 32 * 1024 ** 2;
-export const MAX_PARTS = Math.ceil(MAX_SHARE_BYTES / PART_BYTES);
+/** A delivery's parts are 31 MB (src/lib/delivery.ts), a review link's 32. */
+export const MAX_PARTS = Math.ceil(MAX_SHARE_BYTES / (31 * 1024 ** 2)) + 1;
 
 /** Nothing about who or from where: a count and a time. */
 export interface Opens {
@@ -79,6 +88,8 @@ export interface ShareStore {
   /** team: sent with the link's upload token, so by the team's computer that made the link. */
   addNote(id: string, box: string, team: boolean): Promise<number | null>;
   notes(id: string, after: number): Promise<NoteBox[]>;
+  /** A client's browser has every file of a delivery. */
+  addGot(id: string): Promise<void>;
   /** A client's browser opened the link. */
   addOpen(id: string): Promise<void>;
 }
@@ -201,6 +212,8 @@ export async function handleApi(req: Request, store: ShareStore, env: ServiceEnv
       password?: boolean;
       size?: number;
       team?: string;
+      kind?: unknown;
+      plain?: unknown;
       att?: unknown;
       device?: string;
       at?: number;
@@ -233,6 +246,9 @@ export async function handleApi(req: Request, store: ShareStore, env: ServiceEnv
       opens: { count: 0, last: 0 },
       files: {}
     };
+    const delivery = deliveryOf(b);
+    if (delivery === null) return fail("Bad request", 400);
+    Object.assign(rec, delivery);
     if (await store.get(rec.id)) return fail("That link already exists.", 409);
     const room = await store.reserve(rec, cap);
     if (!room.ok) return fail(`Your links already hold ${gb(room.used)} of ${gb(cap)}, and this one needs ${gb(rec.size)}. Take down a link you don't need any more, then try again.`, 507);
@@ -254,6 +270,8 @@ export async function handleApi(req: Request, store: ShareStore, env: ServiceEnv
   if (!isLive(rec, now)) return fail("This link has expired.", 410);
 
   if (parts.length === 3 && req.method === "GET") {
+    // Only its sender sees a link before it's ready: which parts are here, to carry on an upload.
+    if (owner) return json({ id, expires: rec.expires, ready: rec.ready, parts: rec.files, got: rec.got ?? null });
     if (!rec.ready) return fail("Not found", 404);
     return json({
       id,
@@ -268,7 +286,14 @@ export async function handleApi(req: Request, store: ShareStore, env: ServiceEnv
   if (parts[3] === "ready" && req.method === "POST") {
     if (!owner) return fail("Not yours", 403);
     if (!rec.files.manifest) return fail("Upload the manifest first", 400);
+    if (rec.kind === "delivery" && !isWhole(rec)) return fail("Some parts are missing.", 409);
     await store.setReady(id);
+    return json({ ok: true });
+  }
+
+  if (parts[3] === "got" && req.method === "POST") {
+    if (!rec.ready || rec.kind !== "delivery") return fail("Not found", 404);
+    await store.addGot(id);
     return json({ ok: true });
   }
 
@@ -280,11 +305,12 @@ export async function handleApi(req: Request, store: ShareStore, env: ServiceEnv
       if (rec.ready) return fail("This link is already finished.", 409);
       const part = Number(url.searchParams.get("part") ?? 0);
       const have = rec.files[name]?.length ?? 0;
-      // Parts go up in order; sending the last one again is fine (a retry).
-      if (!Number.isInteger(part) || part < 0 || part >= MAX_PARTS || part > have) return fail("Send the parts in order.", 400);
+      // Parts go up in order; sending the last one again is fine (a retry). A delivery's go up several at once, in any order.
+      if (!Number.isInteger(part) || part < 0 || part >= MAX_PARTS || (part > have && rec.kind !== "delivery")) return fail("Send the parts in order.", 400);
       const body = await req.arrayBuffer();
       if (body.byteLength > PART_BYTES) return fail("Parts can be up to 32 MB.", 413);
-      const used = Object.entries(rec.files).reduce((s, [n, v]) => s + (n === name ? totalSize(v.slice(0, part)) : totalSize(v)), 0);
+      const kept = (v: number[]) => (rec.kind === "delivery" ? withPart(v, part, 0) : v.slice(0, part));
+      const used = Object.entries(rec.files).reduce((s, [n, v]) => s + totalSize(n === name ? kept(v) : v), 0);
       if (used + body.byteLength > rec.size + 1024) return fail("More than this link said it would hold.", 413);
       await store.putPart(id, name, part, body);
       return json({ ok: true });
@@ -406,9 +432,7 @@ export class MemoryStore implements ShareStore {
     const r = this.recs.get(id);
     if (!r) return;
     this.blobs.set(`${id}/${name}/${part}`, body);
-    const sizes = r.files[name] ?? [];
-    sizes[part] = body.byteLength;
-    r.files[name] = sizes;
+    r.files[name] = withPart(r.files[name], part, body.byteLength);
   }
   async getPieces(id: string, name: string, pieces: Piece[]) {
     const out = new Uint8Array(pieces.reduce((a, p) => a + p.length, 0));
@@ -449,6 +473,10 @@ export class MemoryStore implements ShareStore {
   }
   async notes(id: string, after: number) {
     return (this.boxes.get(id) ?? []).filter((n) => n.seq > after);
+  }
+  async addGot(id: string) {
+    const r = this.recs.get(id);
+    if (r) r.got = { count: (r.got?.count ?? 0) + 1, last: Date.now() };
   }
   async addOpen(id: string) {
     const r = this.recs.get(id);

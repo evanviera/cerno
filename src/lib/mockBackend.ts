@@ -2,7 +2,7 @@ import { rangeSource } from "../player/bytes.js";
 import type { Backend } from "../ipc";
 import type { AppConfig, FileEntry } from "../types";
 import type { FolderCheck } from "./folders";
-import { extraFiles, extraIds, mockChecks, mockCloud, mockMaker, tellApart } from "./mockScenario.js";
+import { extraFiles, extraIds, mockPicked, mockChecks, mockCloud, mockMaker, tellApart } from "./mockScenario.js";
 
 // The browser build's stand-in for the native side: the demo project in
 // public/demo/ (made by scripts/make-demo-media.mjs) is the review folder,
@@ -189,6 +189,16 @@ export function mockBackend(): Backend {
     async writeInto(dir, name) {
       return `${dir}/${name}`;
     },
+    async pickFiles() {
+      return mockPicked.files;
+    },
+    async pickFolders() {
+      return [mockPicked.folder()];
+    },
+    async readPicked(id, offset, length) {
+      return mockPicked.read(id, offset, length);
+    },
+    async forgetPicked() {},
     async pairingCard(app) {
       return get(`pairing:${app}`);
     },

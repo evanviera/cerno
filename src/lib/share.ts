@@ -71,7 +71,7 @@ export class Gone extends Error {}
 /** Worth trying again: the network or the service had a moment. */
 export class Hiccup extends Error {}
 
-async function call<T>(service: string, path: string, init: RequestInit = {}): Promise<T> {
+export async function call<T>(service: string, path: string, init: RequestInit = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${service.replace(/\/$/, "")}${path}`, init);

@@ -50,3 +50,57 @@
   color: var(--ui-text-strong);
   font-weight: var(--ui-weight-medium);
 }
+
+/* A delivery: files to download (viewer/DeliveryApp.tsx). */
+.client-card.is-delivery {
+  width: min(560px, 90vw);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.delivery-note {
+  white-space: pre-wrap;
+}
+
+.delivery-files {
+  margin: var(--ui-space-6) 0;
+  border-top: 1px solid var(--ui-border-soft);
+}
+
+.delivery-file {
+  padding: var(--ui-space-5) 0;
+  border-bottom: 1px solid var(--ui-border-soft);
+}
+
+.delivery-file .progress {
+  margin-top: var(--ui-space-4);
+}
+
+.delivery-file p {
+  margin: var(--ui-space-4) 0 0;
+}
+
+.delivery-row {
+  display: flex;
+  gap: var(--ui-space-5);
+  align-items: center;
+}
+
+.delivery-row .btn {
+  flex-shrink: 0;
+  text-decoration: none;
+}
+
+.delivery-row .faint {
+  flex-shrink: 0;
+  font-size: var(--ui-text-sm);
+}
+
+.delivery-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-text-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

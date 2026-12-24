@@ -1,5 +1,6 @@
 import type { CopyState } from "../ipc";
 import type { FileEntry, MediaCheck, ProxyProgress, QueuedJob } from "../types";
+import { zip } from "./zip.js";
 
 // For the browser build's tests and screenshots: with localStorage
 // "cerno:mock:scenario" = "pending" (or ?scenario=pending), the demo folder
@@ -123,3 +124,28 @@ export function mockMaker(emit: (event: string, payload: unknown) => void) {
     order: () => line
   };
 }
+
+/** Every byte depends on where it is, so a piece in the wrong place shows. */
+const known = (offset: number, length: number) => {
+  const out = new Uint8Array(length);
+  for (let i = 0; i < length; i += 1) out[i] = Math.imul(offset + i, 2654435761) >>> 24;
+  return out;
+};
+let framesZip: Uint8Array | null = null;
+
+/** Two files to send, the same bytes every time: a 70 MB "master" and a small one. And a folder of 24 frames, each starting at its number. */
+export const mockPicked = {
+  files: [
+    { id: "master", path: "/demo/exports/Lamplight_master_v012.mov", name: "Lamplight_master_v012.mov", size: 70 * 1024 ** 2 + 123, mtime: 1797340000000, local: true },
+    { id: "credits", path: "/demo/exports/Credits.pdf", name: "Credits.pdf", size: 40_000, mtime: 1797340000000, local: true }
+  ],
+  folder() {
+    framesZip ??= zip([{ name: "sh010_comp/notes.txt", bytes: new Uint8Array(0) }, ...Array.from({ length: 24 }, (_, i) => ({ name: `sh010_comp/beauty/sh010_comp.${1001 + i}.exr`, bytes: known(1001 + i, 1_700_000 + i) }))]);
+    return { id: "frames", path: "/demo/renders/sh010_comp", name: "sh010_comp.zip", size: framesZip.length, mtime: 0, local: true, files: 25 };
+  },
+  read(id: string, offset: number, length: number): Uint8Array {
+    if (id === "frames") return framesZip!.slice(offset, offset + length);
+    const size = this.files.find((f) => f.id === id)?.size ?? 0;
+    return known(offset, Math.max(0, Math.min(length, size - offset)));
+  }
+};

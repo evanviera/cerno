@@ -131,6 +131,9 @@ export function sizeLabel(bytes: number): string {
   return `${bytes > 0 ? Math.max(1, Math.round(bytes / 1024 ** 2)) : 0} MB`;
 }
 
+/** Like sizeLabel, with "812 KB" for small files. */
+export const fileSize = (n: number) => (n < 1024 ** 2 ? `${Math.max(1, Math.round(n / 1024))} KB` : sizeLabel(n));
+
 /** "about 3 min left", "under a minute left", "1 h 20 min left". */
 export function etaLabel(seconds: number | undefined): string {
   if (seconds === undefined) return "";

@@ -11,6 +11,21 @@ export interface FileEntry {
   local: boolean;
 }
 
+/** A file or folder the person picked to send, as it was then. */
+export interface PickedFile {
+  /** What it's read by. The same file picked again after it changed has another. */
+  id: string;
+  path: string;
+  name: string;
+  size: number;
+  /** Modified time, ms. */
+  mtime: number;
+  /** False when it's online only (or some of a folder is): it downloads as it's sent. */
+  local: boolean;
+  /** For a folder, how many files are in it. It's read as one zip, "<folder>.zip", of `size` bytes. */
+  files?: number;
+}
+
 export type MediaKind = "video" | "image" | "sequence";
 
 /** One reviewable thing: a video file, a still, or a numbered image sequence. */

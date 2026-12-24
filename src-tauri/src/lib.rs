@@ -3,6 +3,7 @@
 //! device key and config, reads the review folder, makes review copies with
 //! ffmpeg, serves them to the player, and talks to other Forme apps.
 
+mod bundle;
 mod check;
 mod color;
 mod copies;
@@ -14,6 +15,7 @@ mod menu;
 mod pairing;
 mod proxy;
 mod scan;
+mod sends;
 mod store;
 mod upgrade;
 mod watch;
@@ -343,6 +345,46 @@ async fn save_as(request: tauri::ipc::Request<'_>) -> Result<bool, String> {
     .await?
 }
 
+/// Files to send to a client, from anywhere on this computer.
+#[tauri::command]
+async fn pick_files(state: State<'_, AppState>, root: Option<String>) -> Result<Vec<sends::Picked>, String> {
+    let config_dir = state.config_dir.clone();
+    blocking(move || {
+        let mut ask = rfd::FileDialog::new().set_title("Choose files to send");
+        if let Some(r) = root.filter(|r| Path::new(r).is_dir()) {
+            ask = ask.set_directory(r);
+        }
+        sends::pick(&config_dir, &ask.pick_files().unwrap_or_default())
+    })
+    .await?
+}
+
+/// Folders to send to a client: each goes as one zip, made as it's read.
+#[tauri::command]
+async fn pick_folders(state: State<'_, AppState>, root: Option<String>) -> Result<Vec<sends::Picked>, String> {
+    let config_dir = state.config_dir.clone();
+    blocking(move || {
+        let mut ask = rfd::FileDialog::new().set_title("Choose a folder to send");
+        if let Some(r) = root.filter(|r| Path::new(r).is_dir()) {
+            ask = ask.set_directory(r);
+        }
+        sends::pick_folders(&config_dir, &ask.pick_folders().unwrap_or_default())
+    })
+    .await?
+}
+
+/// Bytes of a file (or of a folder's zip) the person picked to send. Reading an online-only one downloads it, which sending it asks for.
+#[tauri::command]
+async fn read_picked(state: State<'_, AppState>, id: String, offset: u64, length: u64) -> Result<tauri::ipc::Response, String> {
+    let config_dir = state.config_dir.clone();
+    blocking(move || sends::read(&config_dir, &id, offset, length)).await?.map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+fn forget_picked(state: State<AppState>, ids: Vec<String>) -> Result<(), String> {
+    sends::forget(&state.config_dir, &ids)
+}
+
 /// A new file in the Forme pairing folder's files/ ("forme:files"), or in a
 /// Locus board's "From Cerno" folder. Nowhere else.
 #[tauri::command]
@@ -594,6 +636,10 @@ pub fn run() {
             open_original,
             save_as,
             write_into,
+            pick_files,
+            pick_folders,
+            read_picked,
+            forget_picked,
             pairing_card,
             write_pairing_card,
             leave_note,

@@ -26,12 +26,13 @@ interface Props {
   flash: (t: string) => void;
   onEditVersions: () => void;
   onNewList: () => void;
+  onSendFiles: () => void;
   onOpenFolder: () => void;
   onKeys: () => void;
   onSettings: () => void;
 }
 
-export function MoreMenu({ backend, root, project, item, shot, list, frame, notes, activeNote, player, still, suite, flash, onEditVersions, onNewList, onOpenFolder, onKeys, onSettings }: Props) {
+export function MoreMenu({ backend, root, project, item, shot, list, frame, notes, activeNote, player, still, suite, flash, onEditVersions, onNewList, onSendFiles, onOpenFolder, onKeys, onSettings }: Props) {
   const { state } = project;
   return (
     <Menu label="⋯" testId="more">
@@ -75,6 +76,9 @@ export function MoreMenu({ backend, root, project, item, shot, list, frame, note
             </button>
           )}
           <div className="menu-sep" />
+          <button className="menu-item" data-testid="send-files" onClick={() => (onSendFiles(), close())}>
+            Send files to a client…
+          </button>
           <button className="menu-item" onClick={() => (onOpenFolder(), close())}>
             Projects…
           </button>

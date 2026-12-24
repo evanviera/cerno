@@ -1,12 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Held, NoteBox, Piece, ShareRecord, ShareStore } from "./core";
+import { handlePlain, withPart } from "./delivery.js";
 import { accountsOf, handleApi, heldBytes, hold, MAX_LIVE_MSG, MAX_NOTES, opened, ROOM, UNFINISHED_MS, viewerPage } from "./core.js";
 
 // Cerno's review service on Cloudflare (review.forme.md):
 //   /live/<room>  live sessions: one Durable Object per room, WebSocket hibernation, nothing kept
 //   /api/...      client links: one Durable Object per link (record + sealed notes), files in R2
 //                 (and one per team and per person, for how much their links hold)
-//   /s/<id>       the viewer page (static assets built from viewer.html)
+//   /s/<id>       the viewer page (static assets built from viewer.html), and /d/<id> for a delivery
+//   /get/<id>/... a delivery's plain link, when its sender asked for one
 // Every link takes itself down at its expiry with a Durable Object alarm, and
 // so does one whose upload was never finished, after a day.
 // Deploy: see service/README.md.
@@ -26,7 +28,7 @@ interface Env {
 }
 
 const LIVE_PATH = /^\/live\/([0-9a-f]{32})$/;
-const VIEW_PATH = /^\/s\/([A-Za-z0-9_-]{16})\/?$/;
+const VIEW_PATH = /^\/[sd]\/([A-Za-z0-9_-]{16})\/?$/;
 
 let accountsKey: Promise<string | undefined> | null = null;
 function accountKey(env: Env): Promise<string | undefined> {
@@ -61,27 +63,25 @@ function store(env: Env): ShareStore {
     setReady: (id) => box(env, id).setReady(),
     async putPart(id, name, part, body) {
       await env.FILES.put(`${id}/${name}/${part}`, body);
-      await box(env, id).setPart(name, part, body.byteLength);
+      // Taken down while this part was on its way: nothing would ever delete it.
+      if (!(await box(env, id).setPart(name, part, body.byteLength))) await env.FILES.delete(`${id}/${name}/${part}`);
     },
     async getPieces(id, name, pieces) {
       const open = async (p: Piece) => (await env.FILES.get(`${id}/${name}/${p.part}`, { range: { offset: p.offset, length: p.length } }))?.body ?? null;
       const first = pieces.length ? await open(pieces[0]) : null;
       if (!first || pieces.length === 1) return first;
-      let i = 0;
-      let reader: ReadableStreamDefaultReader<Uint8Array> = first.getReader();
-      return new ReadableStream({
-        async pull(ctrl) {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (!done) return ctrl.enqueue(value);
-            if (++i >= pieces.length) return ctrl.close();
-            const next = await open(pieces[i]);
-            if (!next) return ctrl.error(new Error("missing part"));
-            reader = next.getReader();
-          }
-        },
-        cancel: (why) => reader.cancel(why)
-      });
+      // The runtime moves the bytes, so a whole master costs next to no CPU time.
+      const { readable, writable } = new FixedLengthStream(pieces.reduce((t, p) => t + p.length, 0));
+      void (async () => {
+        await first.pipeTo(writable, { preventClose: true });
+        for (const p of pieces.slice(1)) {
+          const next = await open(p);
+          if (!next) throw new Error("missing part");
+          await next.pipeTo(writable, { preventClose: true });
+        }
+        await writable.close();
+      })().catch((e) => writable.abort(e).catch(() => {}));
+      return readable;
     },
     async reserve(rec, cap) {
       const got: string[] = [];
@@ -101,6 +101,7 @@ function store(env: Env): ShareStore {
     remove: (id) => box(env, id).destroy(),
     addNote: (id, b, team) => box(env, id).addNote(b, team),
     notes: (id, after) => box(env, id).notes(after),
+    addGot: (id) => box(env, id).addGot(),
     addOpen: (id) => box(env, id).addOpen()
   };
 }
@@ -124,6 +125,7 @@ export default {
       const gb = Number(env.TEAM_CAP_GB);
       return handleApi(request, store(env), { accountsKey: key, teamCap: gb > 0 ? gb * 1024 ** 3 : undefined });
     }
+    if (url.pathname.startsWith("/get/")) return handlePlain(request, store(env));
     if (VIEW_PATH.test(url.pathname)) {
       const page = await env.ASSETS.fetch(new Request(new URL("/viewer.html", url)));
       return viewerPage(await page.text());
@@ -187,13 +189,17 @@ export class ShareBox extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(rec.expires);
   }
 
-  async setPart(name: string, part: number, size: number): Promise<void> {
+  async setPart(name: string, part: number, size: number): Promise<boolean> {
     const rec = await this.get();
-    if (!rec) return;
-    const sizes = [...(rec.files[name] ?? [])];
-    sizes[part] = size;
-    await this.ctx.storage.put("rec", { ...rec, files: { ...rec.files, [name]: sizes } });
+    if (!rec) return false;
+    await this.ctx.storage.put("rec", { ...rec, files: { ...rec.files, [name]: withPart(rec.files[name], part, size) } });
     if (!rec.ready) await this.ctx.storage.setAlarm(Math.min(rec.expires, Date.now() + UNFINISHED_MS));
+    return true;
+  }
+
+  async addGot(): Promise<void> {
+    const rec = await this.get();
+    if (rec) await this.ctx.storage.put("rec", { ...rec, got: { count: (rec.got?.count ?? 0) + 1, last: Date.now() } });
   }
 
   async addOpen(): Promise<void> {

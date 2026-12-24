@@ -98,6 +98,18 @@ Notes are the same signed events as in the folder, sealed with the notes key. A 
 - pulls new client events every 20 seconds into `notes/client-<share16>.jsonl`, and
 - pushes the team's newer events back with its owner token. If the team's notes weren't included in the link, it pushes only events about the client's own notes (replies, edits, resolves).
 
+## Deliveries
+
+Files handed to a client to download, with nothing to review ("Send files"). They use the same links, keys, sealing and storage as client links. What differs:
+
+- The link is `https://review.forme.md/d/<id>#<key>`.
+- Files are `data.0`, `data.1`… in the order of the manifest, which is sealed with the content key: `{ "format": 1, "title", "from", "note", "createdAt", "plain": false, "files": [{ "name", "size", "folder"? }] }`.
+- A folder goes as one file, a zip named after it, and `folder` says how many files are in it. The app makes the zip as it reads it and never writes it anywhere. Files are stored as they are (no compression), each record carries its checksum, and it's zip64 past 4 GB, so any unzip tool opens it. Hidden files, `Thumbs.db`, `desktop.ini` and the folders `cerno-data` and `atrium-data` are left out, and so are empty folders.
+- Each part holds 31 whole chunks (31 MiB; the first also has the header), so a part can be sealed, sent and fetched on its own, in any order. The sender picks each file's nonce base once and keeps it, so a part sent again is the same bytes. The app stops if the file's size or date changed since it was picked.
+- The client's page writes each checked chunk to the browser's private storage (`delivery-<id>/data.<n>`) and marks it in `data.<n>.here`, one byte per chunk. Where the browser can write into a folder (Chrome, Edge), a folder's files go straight into a new folder where the client chose, and which ones are in place is kept in IndexedDB (`cerno-deliveries`); files from 256 MB are gathered in the private storage first (`data.<n>.<i>`), so they carry on too. For anything else it hands the finished file to the browser's downloads, and clears its own copy on a later visit.
+- With "Allow download tools" on, the files aren't sealed, the service knows their names, and each also has a plain link, `/get/<id>/<n>/<name>`. Such a delivery can't have a password.
+- Deliveries are kept on the computer that sent them, not in the review folder.
+
 ## Review service API
 
 Base URL `https://review.forme.md` (`service/`). Everything is JSON except files.
@@ -105,11 +117,15 @@ Base URL `https://review.forme.md` (`service/`). Everything is JSON except files
 | Request | Who | What |
 |---|---|---|
 | `GET /api/config` | anyone | `{ signIn, maxLink }`: whether making links needs sign-in, and the most one link may hold (bytes) |
-| `POST /api/shares` | signed-in device | `{ id, expires, downloads, password, size, team, att, device, at, sig }` → `{ token }`. `sig` is the device's Ed25519 signature of sha256(`cerno-share:<id>:<expires>:<size>:<at>`). `att` is the Forme account attestation for the device. `team` is the project (see Storage). Up to 20 GB and 31 days. 507 when the project's or the person's links are at their cap. |
+| `POST /api/shares` | signed-in device | `{ id, expires, downloads, password, size, team, att, device, at, sig }` → `{ token }`. `sig` is the device's Ed25519 signature of sha256(`cerno-share:<id>:<expires>:<size>:<at>`). `att` is the Forme account attestation for the device. `team` is the project (see Storage). Up to 20 GB and 31 days. For a delivery also `kind: "delivery"`, and `plain: [names]` for plain links. 507 when the project's or the person's links are at their cap. |
 | `POST /api/usage` | signed-in device | `{ team, att, device, at, sig }` → `{ used, cap }`, in bytes. `sig` is over sha256(`cerno-usage:<team>:<at>`). |
-| `PUT /api/shares/<id>/files/<name>?part=<n>` | owner (Bearer token) | a 32 MiB part of a sealed file, in order (the last part may be sent again) |
-| `POST /api/shares/<id>/ready` | owner | finishes the upload; the link opens from now on |
+| `PUT /api/shares/<id>/files/<name>?part=<n>` | owner (Bearer token) | a 32 MiB part of a sealed file, in order (the last part may be sent again). A delivery's parts come in any order. |
+| `POST /api/shares/<id>/ready` | owner | finishes the upload; the link opens from now on. 409 if a delivery isn't all there. |
 | `GET /api/shares/<id>` | anyone | `{ id, expires, password, downloads, ready, files: [{ name, size }] }` |
+| `GET /api/shares/<id>` | owner | `{ id, expires, ready, parts: { name: [size, …] }, got }`, also before it's ready. A part that isn't there is 0. `got` is how often a client had every file, and when last. |
+| `POST /api/shares/<id>/got` | anyone | a client's browser has every file of a delivery; only counted |
+| `GET /get/<id>/<n>/<name>` | anyone | file n of a plain delivery, as an attachment, with `Range`, `If-Range` and `HEAD` |
+| `GET /d/<id>` | anyone | the delivery's download page |
 | `GET /api/shares/<id>/files/<name>` | anyone | the sealed file, or the part of it a `Range` header asks for (206, 416 past the end) |
 | `POST /api/shares/<id>/notes` | anyone | `{ box }`, one sealed event, up to 64 KB and 2000 per link. With the owner's token it's marked `team`. |
 | `GET /api/shares/<id>/notes?after=<seq>` | anyone | `{ notes: [{ seq, box, team? }] }` |

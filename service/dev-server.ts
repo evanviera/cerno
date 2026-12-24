@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
+import { handlePlain } from "./delivery.js";
 import { handleApi, LiveHub, MemoryStore, viewerPage } from "./core.js";
 
 // The review service on this computer, for development and the e2e tests:
@@ -30,6 +31,12 @@ async function staticFile(path: string): Promise<{ body: Buffer; type: string } 
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
+    if (url.pathname.startsWith("/get/")) {
+      const out = await handlePlain(new Request(url, { method: req.method, headers: req.headers as Record<string, string> }), store);
+      res.writeHead(out.status, Object.fromEntries(out.headers));
+      res.end(Buffer.from(await out.arrayBuffer()));
+      return;
+    }
     if (url.pathname.startsWith("/api/")) {
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c as Buffer);
@@ -41,7 +48,7 @@ const server = createServer(async (req, res) => {
       res.end(Buffer.from(await out.arrayBuffer()));
       return;
     }
-    if (/^\/s\/[A-Za-z0-9_-]{16}\/?$/.test(url.pathname)) {
+    if (/^\/[sd]\/[A-Za-z0-9_-]{16}\/?$/.test(url.pathname)) {
       const page = await staticFile("viewer.html");
       if (!page) {
         res.writeHead(503, { "content-type": "text/plain" }).end("Build the viewer first: npm run build:viewer\n");
