@@ -149,7 +149,7 @@ Evan, Dec 24: a teammate can't tell which plain folder to open in which app.
 
 - [x] Opening a folder that isn't set up asks first, with a name for the project; nothing is written until then
 - [x] The team's project is offered when it's right above or below the folder picked, and a half-synced one isn't set up twice
-- [x] Projects (click the project's name, or File › Projects): by name with a short location, renamed for the whole team, folders that moved can be located
+- [x] Projects (click the project's name, or File › Projects): by name with a short location, renamed for the whole team with the Rename button on each row (Evan, Dec 24; it used to be only in the right-click menu), folders that moved can be located
 - [x] A copied link says what the project is called and where it lives, for people who haven't opened it
 
 ## Send files

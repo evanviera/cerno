@@ -72,11 +72,11 @@ test("recent projects go by name, can be renamed, and say when a folder is gone"
   await page.getByTestId("project-name").click();
   const rows = page.getByTestId("recent-project");
   await expect(rows.first()).toContainText("Lamplight shots");
-  await expect(rows.first()).toContainText("Today");
+  await expect(rows.first()).toContainText("Open now");
   await expect(rows.nth(1)).toContainText("Can't find this folder");
 
-  await rows.first().click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Rename…" }).click();
+  await expect(page.getByTestId("recent-rename")).toHaveCount(1);
+  await page.getByRole("button", { name: "Rename Lamplight shots" }).click();
   await page.keyboard.type("Lamplight");
   await page.keyboard.press("Enter");
   await expect(rows.first()).toContainText("Lamplight");

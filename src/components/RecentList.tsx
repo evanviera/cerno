@@ -4,6 +4,8 @@ import { openedWhen, placeOf, type FolderProject, type RecentProject } from "../
 interface Props {
   recent: RecentProject[];
   title: string;
+  /** The project that's open now, by its folder. */
+  current?: string | null;
   /** What's at each path now: its project, or null when the folder isn't here. */
   look(paths: string[]): Promise<(FolderProject | null)[]>;
   onOpen(path: string): void;
@@ -11,15 +13,15 @@ interface Props {
   onLocate(r: RecentProject): void;
   onRemove(path: string): void;
   onReveal(path: string): void;
-  /** Rename for everyone who shares the folder. Left out where the app does that elsewhere. */
-  onRename?(path: string, name: string): Promise<void>;
+  /** Rename for everyone who shares the folder. The folder keeps its own name. */
+  onRename(path: string, name: string): Promise<void>;
 }
 
 const FILES = typeof navigator !== "undefined" && /Mac/.test(navigator.platform) ? "Show in Finder" : "Show folder";
 
 /** Projects opened on this computer, by name, with a short location. The same
  *  in the Limn, Locus and Cerno repos; the pattern is in forme-brand's README. */
-export function RecentList({ recent, title, look, onOpen, onLocate, onRemove, onReveal, onRename }: Props) {
+export function RecentList({ recent, title, current, look, onOpen, onLocate, onRemove, onReveal, onRename }: Props) {
   const [now, setNow] = useState<Record<string, FolderProject | null>>({});
   const [menu, setMenu] = useState<{ x: number; y: number; r: RecentProject } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -67,7 +69,7 @@ export function RecentList({ recent, title, look, onOpen, onLocate, onRemove, on
     setRenaming(null);
     const name = value.trim();
     const was = now[r.path];
-    if (!onRename || !name || name === (was?.name ?? r.name)) return;
+    if (!name || name === (was?.name ?? r.name)) return;
     setError(null);
     try {
       await onRename(r.path, name);
@@ -110,16 +112,17 @@ export function RecentList({ recent, title, look, onOpen, onLocate, onRemove, on
                     }
                   }}
                 />
-                <span className="recent-place">Everyone who shares the folder sees the new name.</span>
+                <span className="recent-place recent-hint">Everyone who shares the folder sees the new name. The folder itself keeps its name.</span>
               </li>
             );
           }
           return (
-            <li key={r.path}>
+            <li key={r.path} className={`recent-row ${r.path === current ? "is-current" : ""}`}>
               <button
                 type="button"
                 className={`recent-project ${missing ? "is-missing" : ""}`}
                 title={r.path}
+                aria-current={r.path === current || undefined}
                 data-testid="recent-project"
                 onClick={() => (missing ? onLocate(r) : onOpen(r.path))}
                 onContextMenu={(e) => {
@@ -131,9 +134,16 @@ export function RecentList({ recent, title, look, onOpen, onLocate, onRemove, on
                 }}
               >
                 <span className="recent-project-name">{name}</span>
-                <span className="recent-when">{missing ? "Locate…" : openedWhen(r.at)}</span>
+                <span className="recent-when">{missing ? "Locate…" : r.path === current ? "Open now" : openedWhen(r.at)}</span>
                 <span className="recent-place">{missing ? "Can't find this folder" : placeOf(r.path)}</span>
               </button>
+              {!missing && (
+                <button type="button" className="recent-rename" title="Rename" aria-label={`Rename ${name}`} data-testid="recent-rename" onClick={() => setRenaming(r.path)}>
+                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                    <path d="M10.8 2.8l2.4 2.4L5.6 12.8l-3.1.7.7-3.1z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+              )}
             </li>
           );
         })}
@@ -141,7 +151,7 @@ export function RecentList({ recent, title, look, onOpen, onLocate, onRemove, on
       {error && <p className="folder-error" role="alert">{error}</p>}
       {menu && (
         <div ref={menuRef} className="recent-menu" role="menu" style={{ left: menu.x, top: menu.y }}>
-          {onRename && now[menu.r.path] !== null && (
+          {now[menu.r.path] !== null && (
             <button type="button" role="menuitem" onClick={act(() => setRenaming(menu.r.path))}>
               Rename…
             </button>
