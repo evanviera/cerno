@@ -3,9 +3,30 @@ import type { Backend } from "../ipc";
 import type { AppConfig, MediaItem, MediaMeta } from "../types";
 import type { Project } from "./useProject";
 import type { ShareInfo } from "../lib/events";
+import type { ClientLink } from "../lib/state";
 import { serviceUrl } from "../lib/live.js";
 import { contentKey, newKey, sealedSize, sealFile, sealStream, shareId } from "../lib/seal.js";
-import { clientAllowed, createShare, deleteShare, fileName, linkStorage, listNotes, MANIFEST, markReady, PART_BYTES, postNote, shareUrl, teamEventsFor, teamOf, uploadFile, uploadParts, type ShareManifest } from "../lib/share.js";
+import {
+  clientAllowed,
+  createShare,
+  deleteShare,
+  fileName,
+  Gone,
+  linkOpens,
+  linkStorage,
+  listNotes,
+  MANIFEST,
+  markReady,
+  PART_BYTES,
+  postNote,
+  shareUrl,
+  teamEventsFor,
+  teamOf,
+  uploadFile,
+  uploadParts,
+  type Opens,
+  type ShareManifest
+} from "../lib/share.js";
 import type { ByteSource } from "../player/bytes";
 import { findMedia } from "../lib/shots.js";
 import { Eta, etaLabel, sizeLabel } from "../lib/reviewable.js";
@@ -56,7 +77,8 @@ export interface ShareJob {
 
 export interface Shares {
   service: string;
-  list: ShareInfo[];
+  /** The links that work now. */
+  list: ClientLink[];
   owned: (id: string) => boolean;
   job: ShareJob | null;
   /** Make a link (see `job`). One at a time. */
@@ -67,7 +89,10 @@ export interface Shares {
   dismiss(): void;
   /** Bytes to upload for these versions. */
   sizeOf(items: MediaItem[]): Promise<number>;
-  remove(s: ShareInfo): Promise<void>;
+  /** Take a link down. False if the service couldn't be reached: the link still works then. */
+  remove(s: ShareInfo): Promise<boolean>;
+  /** How often a link was opened (lib/share linkOpens). */
+  opens(id: string): Promise<Opens | null>;
   needsSignIn(): Promise<boolean>;
   /** What this project's links hold and may hold, in bytes. */
   storage(): Promise<{ used: number; cap: number } | null>;
@@ -117,7 +142,12 @@ export function useShares({ backend, project, config, flash }: { backend: Backen
       const size = files.reduce((t, f) => t + sealedSize(f.src.size), 0) + sealedManifest.length;
       const expires = Date.now() + o.days * 86_400_000;
       progress(0.05, "Starting the link");
-      const { token } = await createShare(service, { id, expires, downloads: o.downloads, password: !!o.password, size, team: p.file ? teamOf(p.file.live) : undefined }, config.account ? (config.account as never) : null, secret);
+      const { token } = await createShare(
+        service,
+        { id, expires, downloads: o.downloads, password: !!o.password, size, team: p.file ? teamOf(p.file.live) : undefined },
+        config.account ? (config.account as never) : null,
+        secret
+      );
       // Each file is sealed and sent a part at a time, so a long cut is never held whole.
       let sent = 0;
       const eta = new Eta();
@@ -129,7 +159,16 @@ export function useShares({ backend, project, config, flash }: { backend: Backen
       eta.update(id, 0, Date.now());
       progress(0.05, `Uploading ${sizeLabel(size)}`);
       try {
-        for (const f of files) await uploadParts(service, id, token, f.name, sealStream((at, n) => f.src.read(at, n), f.src.size, ckey, f.name, PART_BYTES), step, signal);
+        for (const f of files)
+          await uploadParts(
+            service,
+            id,
+            token,
+            f.name,
+            sealStream((at, n) => f.src.read(at, n), f.src.size, ckey, f.name, PART_BYTES),
+            step,
+            signal
+          );
         await uploadFile(service, id, token, MANIFEST, sealedManifest, signal);
         signal?.throwIfAborted();
         await markReady(service, id, token);
@@ -140,7 +179,17 @@ export function useShares({ backend, project, config, flash }: { backend: Backen
       const m = mine();
       m[id] = { token, last: 0, since: manifest.createdAt };
       saveMine(m);
-      const info: ShareInfo = { id, key, url: shareUrl(service, id, key), title: o.title, media: manifest.items.map((x) => x.id), expires, password: !!o.password, downloads: o.downloads, notes: o.includeNotes };
+      const info: ShareInfo = {
+        id,
+        key,
+        url: shareUrl(service, id, key),
+        title: o.title,
+        media: manifest.items.map((x) => x.id),
+        expires,
+        password: !!o.password,
+        downloads: o.downloads,
+        notes: o.includeNotes
+      };
       await p.add({ kind: "share", share: info });
       progress(1, "Done");
       return info;
@@ -180,7 +229,18 @@ export function useShares({ backend, project, config, flash }: { backend: Backen
   const sizeOf = useCallback(
     async (items: MediaItem[]) => {
       const p = projectRef.current;
-      const sizes = await Promise.all(items.flatMap((item) => (p.metas[item.id] ? linkFiles(p.metas[item.id]).map((n) => backend.mediaSource(p.root, item.id, n).then((s) => (s ? sealedSize(s.size) : 0), () => 0)) : [])));
+      const sizes = await Promise.all(
+        items.flatMap((item) =>
+          p.metas[item.id]
+            ? linkFiles(p.metas[item.id]).map((n) =>
+                backend.mediaSource(p.root, item.id, n).then(
+                  (s) => (s ? sealedSize(s.size) : 0),
+                  () => 0
+                )
+              )
+            : []
+        )
+      );
       return sizes.reduce((a, b) => a + b, 0);
     },
     [backend]
@@ -189,10 +249,17 @@ export function useShares({ backend, project, config, flash }: { backend: Backen
   const remove = useCallback(
     async (s: ShareInfo) => {
       const m = mine();
-      if (m[s.id]) await deleteShare(service, s.id, m[s.id].token).catch(() => {});
-      delete m[s.id];
-      saveMine(m);
+      if (!m[s.id]) return false;
+      try {
+        await deleteShare(service, s.id, m[s.id].token);
+      } catch (e) {
+        if (!(e instanceof Gone)) return false;
+      }
+      const left = mine();
+      delete left[s.id];
+      saveMine(left);
       await projectRef.current.add({ kind: "unshare", target: s.id });
+      return true;
     },
     [service]
   );
@@ -251,5 +318,13 @@ export function useShares({ backend, project, config, flash }: { backend: Backen
     return live ? linkStorage(service, live, config.account ? (config.account as never) : null, await backend.deviceSecret()) : null;
   }, [backend, service, config.account]);
 
-  return { service, list, owned: (id) => !!mine()[id], job, make, stop, dismiss, sizeOf, remove, needsSignIn, storage };
+  const opens = useCallback(
+    async (id: string) => {
+      const live = projectRef.current.file?.live;
+      return live ? linkOpens(service, id, live) : null;
+    },
+    [service]
+  );
+
+  return { service, list, opens, owned: (id) => !!mine()[id], job, make, stop, dismiss, sizeOf, remove, needsSignIn, storage };
 }

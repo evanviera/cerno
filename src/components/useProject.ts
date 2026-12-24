@@ -33,6 +33,8 @@ export interface Project {
   progress: Record<string, ProxyProgress>;
   events: CernoEvent[];
   state: ReviewState;
+  /** Which client link each client event came through: event id -> link id. */
+  clientFrom: Map<string, string>;
   me: string;
   loading: boolean;
   error: string | null;
@@ -72,6 +74,7 @@ export function useProject(backend: Backend, root: string, secret: string, name:
   const eta = useRef(new Eta());
   const settleTimer = useRef(0);
   const [events, setEvents] = useState<CernoEvent[]>([]);
+  const [clientFrom, setClientFrom] = useState<Map<string, string>>(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const nameRef = useRef(name);
@@ -84,8 +87,15 @@ export function useProject(backend: Backend, root: string, secret: string, name:
   const readNotes = useCallback(async () => {
     const list = await backend.readNotes(root);
     const all: CernoEvent[] = [];
-    for (const f of list) all.push(...parseLines(f.text));
+    const from = new Map<string, string>();
+    for (const f of list) {
+      const got = parseLines(f.text);
+      all.push(...got);
+      const link = paths.clientLink(f.path);
+      if (link) for (const e of got) from.set(e.id, link);
+    }
     setEvents(all);
+    setClientFrom(from);
   }, [backend, root]);
 
   const loadMetas = useCallback(
@@ -139,7 +149,10 @@ export function useProject(backend: Backend, root: string, secret: string, name:
       let known = checksRef.current;
       if (unchecked.length) {
         try {
-          const found = await backend.checkMedia(root, unchecked.map(({ d, id }) => ({ id, path: d.paths[0] })));
+          const found = await backend.checkMedia(
+            root,
+            unchecked.map(({ d, id }) => ({ id, path: d.paths[0] }))
+          );
           known = { ...checksRef.current };
           for (const c of found) known[c.id] = c;
           checksRef.current = known;
@@ -187,7 +200,12 @@ export function useProject(backend: Backend, root: string, secret: string, name:
         asked.current.add(`color:${id}`);
         jobs.push({ id, kind: "color", paths: d.paths, size: d.size });
       });
-      if (jobs.length) await backend.makeProxies(root, jobs.map(({ size: _s, ...j }) => j), nameRef.current);
+      if (jobs.length)
+        await backend.makeProxies(
+          root,
+          jobs.map(({ size: _s, ...j }) => j),
+          nameRef.current
+        );
       window.clearTimeout(settleTimer.current);
       if (settling) settleTimer.current = window.setTimeout(() => void rescanRef.current(), SETTLE_MS);
       await readNotes();
@@ -318,24 +336,28 @@ export function useProject(backend: Backend, root: string, secret: string, name:
 
   const prioritize = useCallback((id: string) => void backend.prioritize(root, id).catch(() => {}), [backend, root]);
 
-  const recheck = useCallback(
-    async (item: MediaItem) => {
-      if (!item.id) return;
-      const { [item.id]: _old, ...rest } = checksRef.current;
-      checksRef.current = rest;
-      setChecks(rest);
-      saveChecks(rest);
-      asked.current.delete(item.id);
-      setProgress(({ [item.id]: _p, ...others }) => others);
-      await rescanRef.current();
-    },
-    []
-  );
+  const recheck = useCallback(async (item: MediaItem) => {
+    if (!item.id) return;
+    const { [item.id]: _old, ...rest } = checksRef.current;
+    checksRef.current = rest;
+    setChecks(rest);
+    saveChecks(rest);
+    asked.current.delete(item.id);
+    setProgress(({ [item.id]: _p, ...others }) => others);
+    await rescanRef.current();
+  }, []);
 
   // Only what can be reviewed is listed (lib/reviewable).
   const state = useMemo(() => (events.length ? reduce(events) : EMPTY), [events]);
   // The same corrections keep the same object, so a new note doesn't regroup the folder.
-  const fixStamp = useMemo(() => events.flatMap((e) => (e.kind === "group" || e.kind === "number" ? [e.id] : [])).sort().join(), [events]);
+  const fixStamp = useMemo(
+    () =>
+      events
+        .flatMap((e) => (e.kind === "group" || e.kind === "number" ? [e.id] : []))
+        .sort()
+        .join(),
+    [events]
+  );
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const fixes = useMemo(() => state.fixes, [fixStamp]);
   const times = useMemo(() => runningTimes(metas, checks), [metas, checks]);
@@ -359,7 +381,12 @@ export function useProject(backend: Backend, root: string, secret: string, name:
       const fresh = incoming.filter((e) => !known.has(e.id));
       if (!fresh.length) return;
       setEvents((prev) => [...prev, ...fresh]);
-      await backend.appendLines(root, paths.clientNotes(share), fresh.map((e) => JSON.stringify(e)));
+      setClientFrom((prev) => new Map([...prev, ...fresh.map((e): [string, string] => [e.id, share])]));
+      await backend.appendLines(
+        root,
+        paths.clientNotes(share),
+        fresh.map((e) => JSON.stringify(e))
+      );
     },
     [backend, root, events]
   );
@@ -374,5 +401,30 @@ export function useProject(backend: Backend, root: string, secret: string, name:
     [backend, root, shots]
   );
 
-  return { root, file, shots, maybe, leftOut, checking, queue, prioritize, recheck, metas, progress, events, state, me, loading, error, add, addClient, rescan, makeSequence, downloads, download, retry };
+  return {
+    root,
+    file,
+    shots,
+    maybe,
+    leftOut,
+    checking,
+    queue,
+    prioritize,
+    recheck,
+    metas,
+    progress,
+    events,
+    state,
+    clientFrom,
+    me,
+    loading,
+    error,
+    add,
+    addClient,
+    rescan,
+    makeSequence,
+    downloads,
+    download,
+    retry
+  };
 }

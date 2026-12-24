@@ -89,3 +89,68 @@ test("keep working while a link is made, or stop it", async ({ page }) => {
   await expect(page.getByTestId("make-link")).toBeVisible();
   await expect(page.getByTestId("share-link")).toHaveCount(0);
 });
+
+test("the Client links page: what was sent, whether it was opened, and taking it down", async ({ page, browser }) => {
+  await page.goto("/");
+  await page.getByTestId("your-name").fill("Evan");
+  await page.getByTestId("your-name").press("Enter");
+  await page.getByTestId("open-folder").click();
+  await page.locator('[data-shot="sh010_anim"]').click();
+  await expect(page.getByTestId("frame-canvas").first()).toHaveAttribute("data-ready", "yes");
+  // Nothing sent yet: no button for it.
+  await expect(page.getByTestId("links")).toHaveCount(0);
+  await page.getByTestId("share").click();
+  await page.getByTestId("make-link").click();
+  const url = await page.getByTestId("share-url").inputValue({ timeout: 60_000 });
+  await page.keyboard.press("Escape");
+
+  await page.getByTestId("links").click();
+  const link = page.getByTestId("client-link");
+  await expect(link).toHaveCount(1);
+  await expect(link).toContainText("Made by you today");
+  await expect(link).toContainText("14 more days");
+  await expect(link.getByTestId("link-version")).toContainText("sh010_anim");
+  await expect(link.getByTestId("link-seen")).toHaveText("Not opened yet · No client notes");
+
+  const client = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  await client.goto(url);
+  await client.getByTestId("client-name").fill("Dana");
+  await client.getByTestId("client-name").press("Enter");
+  await expect(client.getByTestId("frame-canvas")).toHaveAttribute("data-ready", "yes", { timeout: 30_000 });
+  await client.getByTestId("note-input").fill("Lovely light here");
+  await client.getByTestId("note-input").press("Enter");
+  // Coming straight back is the same visit.
+  await client.reload();
+  await expect(client.getByTestId("frame-canvas")).toHaveAttribute("data-ready", "yes", { timeout: 30_000 });
+
+  await expect(link.getByTestId("link-seen")).toContainText("Dana has it open now", { timeout: 15_000 });
+  await expect(link.getByTestId("link-seen")).toContainText("Opened once, today at", { timeout: 30_000 });
+  await expect(link.getByTestId("link-seen")).toContainText("1 note from Dana", { timeout: 30_000 });
+  await expect(link.getByTestId("link-version")).toContainText("1 client note");
+
+  // From another shot, one click goes to the version the client wrote on.
+  await page.keyboard.press("Escape");
+  await page.locator('[data-shot="sh020_light"]').click();
+  await page.getByTestId("links").click();
+  await link.getByTestId("link-version").click();
+  await expect(page.getByTestId("shot-title")).toContainText("sh010_anim");
+  await expect(page.getByTestId("note").filter({ hasText: "Lovely light here" })).toBeVisible();
+
+  // Offline, it says the link still works instead of pretending.
+  await page.getByTestId("links").click();
+  await page.route("**/api/shares/*", (r) => (r.request().method() === "DELETE" ? r.abort() : r.continue()));
+  await link.getByRole("button", { name: "Take down" }).click();
+  await page.getByTestId("take-down").click();
+  await expect(page.locator(".toast")).toContainText("still works");
+  await expect(link).toHaveCount(1);
+  await page.unroute("**/api/shares/*");
+  await link.getByRole("button", { name: "Take down" }).click();
+  await page.getByTestId("take-down").click();
+  await expect(link).toHaveCount(0);
+  await page.getByTestId("ended-links").click();
+  await expect(link).toContainText("Taken down by Evan today");
+  await expect(link).toContainText("1 note from Dana");
+  await client.goto("about:blank");
+  await client.goto(url);
+  await expect(client.getByText("Can't open this review")).toBeVisible();
+});

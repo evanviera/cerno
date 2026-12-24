@@ -134,6 +134,15 @@ Evan, Dec 21: scanning folders and subfolders has to tell a new version of a fil
 - [x] Drag a shot onto another to stack them, Take out, Undo
 - [x] "A version of …?" is asked right under the file
 
+## 0.6 Client links in one place
+
+Evan, Dec 24: is there a way to see which links have been published for clients?
+
+- [x] Client links page (top bar): every link with what's in it, who made it, how long it works, copy, session, take down; ended links kept underneath
+- [x] Whether a client has opened it, how often and when, and who has it open now. The service keeps a count and a time, nothing about who
+- [x] Clients' notes counted per link and version, one click from there to the version
+- [x] Taking a link down says so if the service couldn't be reached, instead of listing it as gone
+
 ## Later
 
 - Fold Snapback in

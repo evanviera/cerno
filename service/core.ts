@@ -38,6 +38,8 @@ export interface ShareRecord {
   size: number;
   ready: boolean;
   createdAt: number;
+  /** Times a client's browser opened it, and the last time. Unset on links made before openings were counted. */
+  opens?: Opens;
   /** File name -> the size of each uploaded part. Files go up in parts of up to PART_BYTES. */
   files: Record<string, number[]>;
 }
@@ -45,6 +47,19 @@ export interface ShareRecord {
 /** Workers take request bodies up to 100 MB, so the app uploads big files in parts. */
 export const PART_BYTES = 32 * 1024 ** 2;
 export const MAX_PARTS = Math.ceil(MAX_SHARE_BYTES / PART_BYTES);
+
+/** Nothing about who or from where: a count and a time. */
+export interface Opens {
+  count: number;
+  /** 0: never. */
+  last: number;
+  /** Counting began after the link was made, so there may have been more. */
+  partial?: true;
+}
+
+export function opened(was: Opens | undefined, now: number): Opens {
+  return was ? { ...was, count: was.count + 1, last: now } : { count: 1, last: now, partial: true };
+}
 
 export interface ShareStore {
   get(id: string): Promise<ShareRecord | null>;
@@ -64,6 +79,8 @@ export interface ShareStore {
   /** team: sent with the link's upload token, so by the team's computer that made the link. */
   addNote(id: string, box: string, team: boolean): Promise<number | null>;
   notes(id: string, after: number): Promise<NoteBox[]>;
+  /** A client's browser opened the link. */
+  addOpen(id: string): Promise<void>;
 }
 
 export interface NoteBox {
@@ -152,7 +169,17 @@ export async function handleApi(req: Request, store: ShareStore, env: ServiceEnv
   // How much a project's links hold, for someone who has its folder.
   if (parts[1] === "usage" && req.method === "POST") {
     const b = (await req.json().catch(() => null)) as { team?: string; att?: unknown; device?: string; at?: number; sig?: string } | null;
-    if (!b || typeof b.team !== "string" || !TEAM.test(b.team) || typeof b.device !== "string" || !/^[0-9a-f]{64}$/.test(b.device) || typeof b.at !== "number" || Math.abs(b.at - now) > MAX_SKEW_MS || typeof b.sig !== "string") return fail("Bad request", 400);
+    if (
+      !b ||
+      typeof b.team !== "string" ||
+      !TEAM.test(b.team) ||
+      typeof b.device !== "string" ||
+      !/^[0-9a-f]{64}$/.test(b.device) ||
+      typeof b.at !== "number" ||
+      Math.abs(b.at - now) > MAX_SKEW_MS ||
+      typeof b.sig !== "string"
+    )
+      return fail("Bad request", 400);
     if (!verifyText(`cerno-usage:${b.team}`, b.at, b.sig, b.device)) return fail("Bad signature", 401);
     let email: string | null = null;
     if (env.accountsKey) {
@@ -167,19 +194,45 @@ export async function handleApi(req: Request, store: ShareStore, env: ServiceEnv
 
   // Make a link.
   if (parts.length === 2 && req.method === "POST") {
-    const b = (await req.json().catch(() => null)) as { id?: string; expires?: number; downloads?: boolean; password?: boolean; size?: number; team?: string; att?: unknown; device?: string; at?: number; sig?: string } | null;
+    const b = (await req.json().catch(() => null)) as {
+      id?: string;
+      expires?: number;
+      downloads?: boolean;
+      password?: boolean;
+      size?: number;
+      team?: string;
+      att?: unknown;
+      device?: string;
+      at?: number;
+      sig?: string;
+    } | null;
     if (!b || typeof b.id !== "string" || !ID.test(b.id)) return fail("Bad link id", 400);
     if (typeof b.expires !== "number" || b.expires <= now || b.expires > now + MAX_DAYS * 86_400_000) return fail(`Links can last up to ${MAX_DAYS} days.`, 400);
     if (typeof b.size !== "number" || b.size <= 0 || b.size > MAX_SHARE_BYTES) return fail(`One link can hold up to ${gb(MAX_SHARE_BYTES)}.`, 413);
     if (b.team !== undefined && (typeof b.team !== "string" || !TEAM.test(b.team))) return fail("Bad request", 400);
-    if (typeof b.device !== "string" || !/^[0-9a-f]{64}$/.test(b.device) || typeof b.at !== "number" || Math.abs(b.at - now) > MAX_SKEW_MS || typeof b.sig !== "string") return fail("Bad request", 400);
+    if (typeof b.device !== "string" || !/^[0-9a-f]{64}$/.test(b.device) || typeof b.at !== "number" || Math.abs(b.at - now) > MAX_SKEW_MS || typeof b.sig !== "string")
+      return fail("Bad request", 400);
     if (!verifyText(`cerno-share:${b.id}:${b.expires}:${b.size}`, b.at, b.sig, b.device)) return fail("Bad signature", 401);
     let email: string | null = null;
     if (env.accountsKey) {
       if (!verifyAttestation(b.att, env.accountsKey, b.device)) return fail("Sign in to make links.", 401);
       email = (b.att as { email: string }).email;
     }
-    const rec: ShareRecord = { id: b.id, owner: b.device, email, team: b.team, token: bytesToHex(randomBytes(32)), expires: b.expires, downloads: !!b.downloads, password: !!b.password, size: b.size, ready: false, createdAt: now, files: {} };
+    const rec: ShareRecord = {
+      id: b.id,
+      owner: b.device,
+      email,
+      team: b.team,
+      token: bytesToHex(randomBytes(32)),
+      expires: b.expires,
+      downloads: !!b.downloads,
+      password: !!b.password,
+      size: b.size,
+      ready: false,
+      createdAt: now,
+      opens: { count: 0, last: 0 },
+      files: {}
+    };
     if (await store.get(rec.id)) return fail("That link already exists.", 409);
     const room = await store.reserve(rec, cap);
     if (!room.ok) return fail(`Your links already hold ${gb(room.used)} of ${gb(cap)}, and this one needs ${gb(rec.size)}. Take down a link you don't need any more, then try again.`, 507);
@@ -202,7 +255,14 @@ export async function handleApi(req: Request, store: ShareStore, env: ServiceEnv
 
   if (parts.length === 3 && req.method === "GET") {
     if (!rec.ready) return fail("Not found", 404);
-    return json({ id, expires: rec.expires, password: rec.password, downloads: rec.downloads, ready: rec.ready, files: Object.entries(rec.files).map(([name, parts]) => ({ name, size: totalSize(parts) })) });
+    return json({
+      id,
+      expires: rec.expires,
+      password: rec.password,
+      downloads: rec.downloads,
+      ready: rec.ready,
+      files: Object.entries(rec.files).map(([name, parts]) => ({ name, size: totalSize(parts) }))
+    });
   }
 
   if (parts[3] === "ready" && req.method === "POST") {
@@ -241,9 +301,28 @@ export async function handleApi(req: Request, store: ShareStore, env: ServiceEnv
       const [start, end] = range ?? [0, size];
       const body = await store.getPieces(id, name, piecesOf(sizes, start, end));
       if (!body) return fail("Not found", 404);
-      const headers: Record<string, string> = { ...cors, "content-type": "application/octet-stream", "content-length": String(end - start), "accept-ranges": "bytes", "cache-control": "private, max-age=3600" };
+      const headers: Record<string, string> = {
+        ...cors,
+        "content-type": "application/octet-stream",
+        "content-length": String(end - start),
+        "accept-ranges": "bytes",
+        "cache-control": "private, max-age=3600"
+      };
       if (range) headers["content-range"] = `bytes ${start}-${end - 1}/${size}`;
       return new Response(body, { status: range ? 206 : 200, headers });
+    }
+  }
+
+  if (parts[3] === "opens") {
+    if (!rec.ready) return fail("Not found", 404);
+    if (req.method === "POST") {
+      await store.addOpen(id);
+      return json({ ok: true });
+    }
+    // For the team only: the computer that made the link, or one with the project's folder.
+    if (req.method === "GET") {
+      if (!owner && !(rec.team && same(bearer(req), rec.team))) return fail("Not yours", 403);
+      return json({ opens: rec.opens ?? null });
     }
   }
 
@@ -370,6 +449,10 @@ export class MemoryStore implements ShareStore {
   }
   async notes(id: string, after: number) {
     return (this.boxes.get(id) ?? []).filter((n) => n.seq > after);
+  }
+  async addOpen(id: string) {
+    const r = this.recs.get(id);
+    if (r) r.opens = opened(r.opens, Date.now());
   }
   /** Take down expired links (the Worker does this with an alarm per link). */
   async sweep(now = Date.now()) {
