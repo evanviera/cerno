@@ -6,7 +6,7 @@ import { CHUNK, sealFile } from "../../src/lib/seal.js";
 import { readEntries, safePath } from "../../src/lib/unzip.js";
 import { zip } from "../../src/lib/zip.js";
 import { memorySource } from "../../src/player/bytes.js";
-import { folderStore, places } from "../../src/viewer/folder.js";
+import { folderStore, places, type OpenStage } from "../../src/viewer/folder.js";
 import { StoreTrouble, transfer } from "../../src/viewer/transfer.js";
 
 const bytesOf = (seed: number, n: number) => Uint8Array.from({ length: n }, (_, i) => Math.imul(i + seed, 2654435761) >>> 24);
@@ -32,7 +32,8 @@ class Dir {
       createWritable: async () => {
         let held = new Uint8Array(0);
         return {
-          write: async ({ position, data }: { position: number; data: Uint8Array }) => {
+          write: async ({ position, data: blob }: { position: number; data: Uint8Array | Blob }) => {
+            const data = blob instanceof Blob ? new Uint8Array(await blob.arrayBuffer()) : blob;
             await new Promise((r) => setTimeout(r));
             if (this.full) throw new DOMException("full", "QuotaExceededError");
             if (held.length < position + data.length) held = new Uint8Array(Buffer.concat([held, new Uint8Array(position + data.length - held.length)]));
@@ -151,6 +152,54 @@ describe("a delivered folder", () => {
       expect(count.bytes).toBeLessThan(whole.length - had + 40 * CHUNK);
       const got = top.all();
       expect(Object.keys(got)).toHaveLength(frames.length);
+      for (const [name, bytes] of frames) expect(same(got[name], bytes), name).toBe(true);
+    });
+
+    it("carries on inside a big file after the page closes, and after a copy that failed", async () => {
+      const entries = await readEntries(memorySource(whole.buffer as ArrayBuffer));
+      const long = entries.findIndex((e) => e.path.endsWith("long.mov"));
+      const top = new Dir();
+      // Gathered in memory here; only what was committed is there next time.
+      let kept: { data: Uint8Array; marks: Uint8Array } | null = null;
+      const openStage: OpenStage = async (_i, size, chunks) => {
+        const data = kept?.data.slice() ?? new Uint8Array(size);
+        const marks = kept?.marks.slice() ?? new Uint8Array(chunks);
+        let shut = false;
+        return {
+          marks,
+          write: (at, b) => (expect(shut).toBe(false), data.set(b, at)),
+          commit: () => (expect(shut).toBe(false), void (kept = { data: data.slice(), marks: marks.slice() })),
+          whole: async () => ((shut = true), new Blob([data])),
+          close: () => void (shut = true),
+          remove: async () => void (kept = null)
+        };
+      };
+      const stop = new AbortController();
+      const make = (before: Uint8Array | null) => folderStore(handle(top), entries, whole.length, before, () => {}, openStage, 30 * CHUNK);
+      const first = await make(null);
+      await expect(transfer("u", key, "data.0", whole.length, first, { ...quiet, progress: (d) => d > 25 * CHUNK && stop.abort() }, stop.signal, { fetch: serve({ bytes: 0 }), lanes: 1 })).rejects.toThrow();
+      await first.drop();
+      expect(first.done[long]).toBe(0);
+      expect(first.bytes()).toBeGreaterThan(20 * CHUNK);
+
+      // All of it comes, but the disk is full when it's copied into place.
+      const count = { bytes: 0 };
+      const second = await make(first.done);
+      expect(second.bytes()).toBe(first.bytes());
+      top.full = true;
+      const all = entries[long].to / CHUNK;
+      await expect(transfer("u", key, "data.0", whole.length, second, quiet, new AbortController().signal, { fetch: serve(count), lanes: 1 })).rejects.toBeInstanceOf(StoreTrouble);
+      await second.drop();
+      expect(count.bytes).toBeLessThan((all + 40) * CHUNK - first.bytes());
+      expect(kept!.marks.every(Boolean)).toBe(true);
+
+      top.full = false;
+      top.dirs.forEach((d) => (d.full = false));
+      const third = await make(second.done);
+      expect(third.done[long]).toBe(1);
+      expect(kept).toBeNull();
+      await transfer("u", key, "data.0", whole.length, third, quiet, new AbortController().signal, { fetch: serve(count) });
+      const got = top.all();
       for (const [name, bytes] of frames) expect(same(got[name], bytes), name).toBe(true);
     });
 

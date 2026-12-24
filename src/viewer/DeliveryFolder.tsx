@@ -57,6 +57,8 @@ function Straight({ service, id, sealKey, n, name, size, detail, primary, active
   const { state, done, setState, setDone, setError } = t;
   const kept = useRef<KeptFolder | null>(null);
   const [where, setWhere] = useState("");
+  /** Begun before: it goes on in the same folder. */
+  const [begun, setBegun] = useState(false);
 
   useEffect(() => {
     let dead = false;
@@ -64,6 +66,7 @@ function Straight({ service, id, sealKey, n, name, size, detail, primary, active
       if (dead || !k) return;
       kept.current = k;
       setWhere(k.top.name);
+      setBegun(true);
       setDone(k.bytes);
       if (k.done?.every(Boolean) && wasSaved(id, file)) setState("saved");
     });
@@ -98,6 +101,7 @@ function Straight({ service, id, sealKey, n, name, size, detail, primary, active
     } catch {
       await forgetFolder(id, file);
       kept.current = null;
+      setBegun(false);
       setDone(0);
       setError(`“${top.name}” isn't where it was. Choose a folder to start again.`);
       return null;
@@ -113,6 +117,8 @@ function Straight({ service, id, sealKey, n, name, size, detail, primary, active
       if (!k) return;
       kept.current = k;
       setWhere(k.top.name);
+      setBegun(true);
+      void navigator.storage.persist?.().catch(() => {});
       t.begin();
       t.run({ url: new URL(fileUrl(service, id, file), location.href).href, key: sealKey, name: file, size, dir: dirOf(id), folder: { id, kept: k } }, () => {
         setDone(size);
@@ -124,7 +130,7 @@ function Straight({ service, id, sealKey, n, name, size, detail, primary, active
     }
   };
 
-  const fresh = state === "idle" && !done;
+  const fresh = state === "idle" && !begun;
   return (
     <DeliveryRow
       name={shownName(name, files)}
@@ -132,7 +138,7 @@ function Straight({ service, id, sealKey, n, name, size, detail, primary, active
       size={size}
       t={t}
       primary={primary}
-      label={state === "saved" ? "Save again…" : done > 0 ? "Carry on" : "Save to a folder…"}
+      label={state === "saved" ? "Save again…" : begun ? "Carry on" : "Save to a folder…"}
       onStart={() => void start()}
       onPause={t.stop}
       saved={`${files === 1 ? "The file" : `All ${files.toLocaleString()} files`} arrived, and every piece was checked. Look in “${where}”.`}

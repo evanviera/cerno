@@ -1,6 +1,6 @@
 import { Gone, sealedSource } from "../lib/sealedSource.js";
 import { readEntries, type ZipEntry } from "../lib/unzip.js";
-import { folderStore } from "./folder.js";
+import { folderStore, type FolderStore, type OpenStage } from "./folder.js";
 import { keepFolder, type KeptFolder } from "./kept.js";
 import { chunksOf, StoreTrouble, transfer, type Store, type TransferHooks } from "./transfer.js";
 
@@ -72,6 +72,58 @@ async function entriesOf(o: Order): Promise<ZipEntry[]> {
   }
 }
 
+/** Where a folder's big files are gathered: like a single file's download, in the link's folder in the browser's storage. */
+async function stagesIn(o: Order): Promise<OpenStage> {
+  const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(o.dir, { create: true });
+  const { quota = 0, usage = 0 } = await navigator.storage.estimate();
+  let room = quota - usage;
+  return async (i, size, chunks) => {
+    const name = `${o.name}.${i}`;
+    const sync = async (n: string) => ((await dir.getFileHandle(n, { create: true })) as WithSync).createSyncAccessHandle();
+    const here = await sync(`${name}.here`);
+    const data = await sync(name);
+    const marks = new Uint8Array(chunks);
+    const shut = () => {
+      data.close();
+      here.close();
+    };
+    const remove = async () => {
+      await dir.removeEntry(`${name}.here`);
+      await dir.removeEntry(name);
+    };
+    if (here.getSize() === chunks && data.getSize() === size) here.read(marks, { at: 0 });
+    else {
+      try {
+        if (room < size) throw new Error("no room");
+        here.truncate(0);
+        data.truncate(size);
+        room -= size;
+      } catch {
+        shut();
+        await remove().catch(() => {});
+        return null;
+      }
+    }
+    return {
+      marks,
+      write(at, bytes) {
+        if (data.write(bytes, { at }) !== bytes.length) throw new Error("short write");
+      },
+      commit() {
+        data.flush();
+        here.write(marks, { at: 0 });
+        here.flush();
+      },
+      async whole() {
+        shut();
+        return (await dir.getFileHandle(name)).getFile();
+      },
+      close: shut,
+      remove: () => remove().catch(() => {})
+    };
+  };
+}
+
 async function runFolder(o: Order, { id, kept }: NonNullable<Order["folder"]>): Promise<void> {
   // One tab at a time writes into it.
   await navigator.locks.request(`cerno:${o.dir}/${o.name}`, { ifAvailable: true }, async (lock) => {
@@ -80,12 +132,11 @@ async function runFolder(o: Order, { id, kept }: NonNullable<Order["folder"]>): 
     let saving: Promise<unknown> | null = null;
     let again = false;
     const keep = async (): Promise<void> => {
-      const bytes = entries.reduce((t, e, i) => t + (store.done[i] ? e.size : 0), 0);
-      await keepFolder(id, o.name, { ...kept, done: store.done.slice(), bytes }).catch(() => {});
+      await keepFolder(id, o.name, { ...kept, done: store.done.slice(), bytes: store.bytes() }).catch(() => {});
     };
     /** Note what's in place, one note at a time. A file that isn't noted is only downloaded again. */
     const note = () => {
-      if (saving) return void (again = true);
+      if (!store || saving) return void (again = true);
       saving = keep().finally(() => {
         saving = null;
         if (again) {
@@ -94,7 +145,9 @@ async function runFolder(o: Order, { id, kept }: NonNullable<Order["folder"]>): 
         }
       });
     };
-    const store = await folderStore(kept.top, entries, o.size, kept.done, note);
+    // eslint-disable-next-line prefer-const -- big files can finish while it's being made
+    let store: FolderStore;
+    store = await folderStore(kept.top, entries, o.size, kept.done, note, await stagesIn(o));
     try {
       await transfer(o.url, o.key, o.name, o.size, store, hooks(o.size), stop.signal);
     } finally {
