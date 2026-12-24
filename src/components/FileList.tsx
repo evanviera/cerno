@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { Fragment, useMemo } from "react";
 import type { MediaItem, Shot } from "../types";
 import { everyFile, folderOf } from "../lib/stacks.js";
 
@@ -13,6 +13,16 @@ interface Props {
   current: MediaItem | null;
   poster: (item: MediaItem) => string | null;
   onPick: (shot: Shot, item: MediaItem) => void;
+}
+
+/** A long name wraps after a "_", "-" or ".", not in the middle of a number. */
+function Breakable({ name }: { name: string }) {
+  return (name.match(/[^_.-]*[_.-]|[^_.-]+/g) ?? [name]).map((w, i) => (
+    <Fragment key={i}>
+      {w}
+      <wbr />
+    </Fragment>
+  ));
 }
 
 export function FileList({ shots, query, only, current, poster, onPick }: Props) {
@@ -36,7 +46,9 @@ export function FileList({ shots, query, only, current, poster, onPick }: Props)
             <button className={`shot ${item === current && !copy ? "is-on" : ""}`} data-testid="file" title={path} onClick={() => onPick(shot, item)}>
               <span className="shot-thumb">{img ? <img src={img} alt="" draggable={false} /> : <span className="shot-thumb-empty" />}</span>
               <span className="shot-text">
-                <span className="file-name">{path.split("/").pop()}</span>
+                <span className="file-name">
+                  <Breakable name={path.split("/").pop()!} />
+                </span>
                 <span className="shot-note">{copy ? `Same file as in ${folderOf(item.paths[0]) || "the top folder"}` : n > 1 ? `${item.label} of ${shot.name}` : "No other versions"}</span>
               </span>
             </button>
