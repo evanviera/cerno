@@ -1,11 +1,13 @@
 import type { Stroke } from "../types";
 import type { CernoEvent, ShareInfo, Status } from "./events";
 import type { Fix, Fixes } from "./versions";
+import { cleanItems, mergeList } from "./lists.js";
 
 // Events from every computer's file (and client notes) -> what the review
 // looks like now. Pure. Rules: only an author edits or deletes their own
 // note or reply; anyone resolves, reopens or sets a status; the latest
-// status, list and profile win (ties go to the lower id, so every copy agrees).
+// status and profile win (ties go to the lower id, so every copy agrees).
+// Changes to a review list are put together (lib/lists).
 
 export interface Reply {
   id: string;
@@ -43,6 +45,7 @@ export interface StatusMark {
 export interface ReviewList {
   id: string;
   name: string;
+  /** What's in it, in order: media ids, or "path:<file>" for a file that has none yet (lib/lists). */
   items: string[];
   by: string;
   at: number;
@@ -166,7 +169,11 @@ export function reduce(events: Iterable<CernoEvent>): ReviewState {
       case "list": {
         if (!e.list) break;
         const prev = lists.get(e.list.id);
-        if (!prev || later({ at: e.at, id: e.id }, { at: prev.at, id: prev.ev })) lists.set(e.list.id, { ...e.list, items: [...e.list.items], by: e.by, at: e.at, ev: e.id });
+        const { id, was } = e.list;
+        // Before 0.8 a list came whole, and the latest one won.
+        if (prev && !was && !later({ at: e.at, id: e.id }, { at: prev.at, id: prev.ev })) break;
+        const next = { name: String(e.list.name), items: cleanItems(e.list.items) };
+        lists.set(id, { id, ...(prev && was ? mergeList(prev, { name: String(was.name), items: cleanItems(was.items) }, next) : next), by: e.by, at: e.at, ev: e.id });
         break;
       }
       case "unlist": {

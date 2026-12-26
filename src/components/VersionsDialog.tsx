@@ -68,7 +68,7 @@ function Row({ item, alone, img, onFix, onSeparate }: { item: MediaItem; alone: 
         </span>
       </span>
       {!alone && (
-        <button className="btn" disabled={!item.id} data-testid="separate" title="Not a version of this shot: list it on its own" onClick={onSeparate}>
+        <button className="btn" disabled={!item.id} data-testid="separate" title="Not a version of this file: list it on its own" onClick={onSeparate}>
           Separate
         </button>
       )}
@@ -98,10 +98,10 @@ export function VersionsDialog({ shot, shots, maybe, poster, onFix, onClose }: P
           />
         ))}
       </div>
-      <div className="fix-head">Combine with another shot</div>
+      <div className="fix-head">Combine with another file</div>
       <input
         className="field"
-        placeholder="Find a shot"
+        placeholder="Find a file"
         value={query}
         data-testid="combine-search"
         onChange={(e) => setQuery(e.target.value)}
@@ -119,7 +119,7 @@ export function VersionsDialog({ shot, shots, maybe, poster, onFix, onClose }: P
           >
             <span className="fix-name">{s.name}</span>
             <span className="fix-facts">
-              {asked.has(s.key) ? "Looks like the same shot · " : ""}
+              {asked.has(s.key) ? "Looks like the same thing · " : ""}
               {s.versions
                 .map((v) => v.label)
                 .slice(-4)
@@ -134,7 +134,7 @@ export function VersionsDialog({ shot, shots, maybe, poster, onFix, onClose }: P
           <button
             className="btn"
             data-testid="automatic"
-            title="Undo every change made to this shot by hand: numbers, combined and separated files"
+            title="Undo every change made here by hand: numbers, combined and separated files"
             onClick={() => onFix(automatic(shot), "Back to automatic")}
           >
             Back to automatic

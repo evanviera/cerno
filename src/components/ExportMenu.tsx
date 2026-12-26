@@ -1,6 +1,7 @@
 import type { Backend } from "../ipc";
 import type { Project } from "./useProject";
-import type { Note, ReviewList } from "../lib/state";
+import type { Note } from "../lib/state";
+import type { OpenList } from "./useLists";
 import { notesCsv, rowsFor, type ExportRow } from "../lib/exportNotes.js";
 import { canvasBytes, frameCanvas } from "../lib/draw.js";
 import { summaryPdf } from "../lib/summaryPdf.js";
@@ -52,16 +53,16 @@ async function framesFor<T>(
   return out;
 }
 
-export function ExportMenu({ backend, project, list, close, flash }: { backend: Backend; project: Project; list: ReviewList | null; close: () => void; flash: (t: string) => void }) {
+export function ExportMenu({ backend, project, open, close, flash }: { backend: Backend; project: Project; open: OpenList | null; close: () => void; flash: (t: string) => void }) {
   const go = async (format: "csv" | "pdf" | "frames") => {
     close();
-    const only = list ? new Set(list.items) : undefined;
+    const only = open?.entries.flatMap((e) => (e.hit?.item.id ? [e.hit.item.id] : []));
     const rows = rowsFor(project.shots, project.state, project.metas, only);
     if (!rows.some((r) => r.notes.length)) {
-      flash("No notes to export yet.");
+      flash(open ? `No notes in ${open.list.name} yet.` : "No notes to export yet.");
       return;
     }
-    const name = list?.name ?? project.file?.name ?? "Cerno";
+    const name = open?.list.name ?? project.file?.name ?? "Cerno";
     const progress = (done: number, all: number) => flash(`Gathering frames ${done} of ${all}…`);
     if (format === "csv") {
       if (await backend.saveAs(`${name} notes.csv`, new TextEncoder().encode(notesCsv(rows, project.state)))) flash("Notes saved");
@@ -98,8 +99,9 @@ export function ExportMenu({ backend, project, list, close, flash }: { backend: 
   };
   return (
     <>
+      {open && <div className="menu-note">Notes in {open.list.name} only</div>}
       <button className="menu-item" data-testid="export-pdf" onClick={() => void go("pdf")}>
-        Export PDF summary{list ? ` (${list.name})` : ""}
+        Export PDF summary
       </button>
       <button className="menu-item" data-testid="export-frames" onClick={() => void go("frames")}>
         Export frames with drawings

@@ -52,6 +52,16 @@ Nothing in the folder says which files are versions of one shot, so Cerno works 
 
 A trail is `<folder scope>/<name words>|<words after the version>`, for example `/sh010_anim|brighter`. Apps before 0.3 ignore both events and group files their own way; notes, statuses and lists aren't affected, because they're about the file's content id, not its shot.
 
+### Review lists
+
+A `list` event holds a whole review list: `{ id, name, items, was? }`, `items` in the order they're watched (`src/lib/lists.ts`, `tests/unit/lists.test.ts`).
+
+- An item is a media id. A file that's online only and that nobody has prepared has no id yet, so it's named by its place, `path:<file in the folder>` (since format 8), and gets its id the next time someone changes the list. If the file moves first, its review copies' `source.path` still finds it.
+- `was` (format 8) is the name and items the author saw. When the list changed meanwhile, both changes count: what each person added stays, what each removed goes. Events without it (before format 8) replace the list, and the latest wins.
+- Empty items are dropped. Apps before 0.8 added every file without an id as `""`, which then matched all of them.
+- Apps before 0.8 show a list's `path:` items in its count but not in the list.
+- `unlist` deletes a list; a later `list` event brings it back (Undo).
+
 ### Content ids
 
 The id is 16 hex characters of xxh3 over the file size, the first MiB and the last MiB. For a sequence it covers the frame count and the first and last frames. Renaming or moving a file keeps its id, so its notes and review copies follow it.

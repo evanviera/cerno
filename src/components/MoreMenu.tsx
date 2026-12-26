@@ -1,6 +1,7 @@
 import type { Backend } from "../ipc";
 import type { MediaItem, Shot } from "../types";
-import type { Note, ReviewList } from "../lib/state";
+import type { Note } from "../lib/state";
+import type { Lists } from "./useLists";
 import type { Player } from "../player/player";
 import type { Project } from "./useProject";
 import { hint } from "../lib/keymap.js";
@@ -16,7 +17,7 @@ interface Props {
   project: Project;
   item: MediaItem;
   shot: Shot;
-  list: ReviewList | null;
+  lists: Lists;
   frame: number;
   notes: Note[];
   activeNote: string | null;
@@ -25,50 +26,41 @@ interface Props {
   suite: Suite;
   flash: (t: string) => void;
   onEditVersions: () => void;
-  onNewList: () => void;
   onSendFiles: () => void;
   onOpenFolder: () => void;
   onKeys: () => void;
   onSettings: () => void;
 }
 
-export function MoreMenu({ backend, root, project, item, shot, list, frame, notes, activeNote, player, still, suite, flash, onEditVersions, onNewList, onSendFiles, onOpenFolder, onKeys, onSettings }: Props) {
-  const { state } = project;
+export function MoreMenu({ backend, root, project, item, shot, lists, frame, notes, activeNote, player, still, suite, flash, onEditVersions, onSendFiles, onOpenFolder, onKeys, onSettings }: Props) {
+  const { all, act } = lists;
   return (
     <Menu label="⋯" testId="more">
       {(close) => (
         <>
-          {state.lists.length > 0 && <div className="menu-note">Add {item.label} to a list</div>}
-          {state.lists.map((l) => (
-            <button
-              key={l.id}
-              className="menu-item"
-              onClick={() => {
-                if (!l.items.includes(item.id))
-                  void project.add({
-                    kind: "list",
-                    list: {
-                      id: l.id,
-                      name: l.name,
-                      items: [...l.items, item.id]
-                    }
-                  });
-                flash(`Added to ${l.name}`);
-                close();
-              }}
-            >
-              {l.items.includes(item.id) ? "✓ " : ""}
-              {l.name}
-            </button>
-          ))}
-          <button className="menu-item" onClick={() => (onNewList(), close())}>
-            New review list…
+          <div className="menu-note">
+            Add {item.label} to a review list <kbd>{hint("addToList")}</kbd>
+          </div>
+          <div className="menu-scroll">
+            {all.map((l) => {
+              const on = act.has(l, [item]);
+              return (
+                <button key={l.id} className="menu-item" aria-pressed={on} onClick={() => (act.toggle(l, [item]), close())}>
+                  <span className="menu-check">{on ? "✓" : ""}</span>
+                  <span className="menu-grow">{l.name}</span>
+                </button>
+              );
+            })}
+          </div>
+          <button className="menu-item" onClick={() => (act.startNew([item]), close())}>
+            <span className="menu-check">+</span> New list…
           </button>
+          <div className="menu-sep" />
           <button className="menu-item" onClick={() => (onEditVersions(), close())}>
             Edit versions…
           </button>
           <div className="menu-sep" />
-          <ExportMenu backend={backend} project={project} list={list} close={close} flash={flash} />
+          <ExportMenu backend={backend} project={project} open={lists.open} close={close} flash={flash} />
           <SuiteActions suite={suite} item={item} shot={shot} frame={frame} notes={notes} activeNote={activeNote} player={player} still={still} close={close} flash={flash} />
           {backend.native && (
             <button className="menu-item" onClick={() => (void backend.openOriginal(root, item.paths[0]), close())}>

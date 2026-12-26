@@ -59,7 +59,7 @@ Why GOP 12 and not all-intra for the main proxy: all-intra 1080p needs 3–5× t
 - **Frame** fills the window. Nothing overlaps it while playing.
 - **Timeline** below: a thin bar with the playhead (blue), small ticks where notes are, a loop range, frame number and timecode, and the version's filmstrip on hover.
 - **Notes panel** on the right, slim and collapsible: notes in frame order, each with a tiny frame thumbnail, author, open or resolved. Clicking one jumps to its frame and shows its drawing.
-- **Shot list** on the left: what's a version of what is always in plain sight. A shot with several versions is a stack, and the one you're on is open: every file in it by its own name, newest first, with its folder, status and a **Take out** button. Drag a shot onto another to stack them; both can be undone. When Cerno isn't sure, it asks right under the file. **Files** instead of **Shots** lists every file on its own, as it is in the folder (personal). Rows have a poster, latest version, status dot (grey in review, green approved, amber needs changes), and an unread dot for new notes since you last looked.
+- **Files** on the left, one list: what's a version of what is always in plain sight. A shot with several versions is a stack, and the one you're on is open: every file in it by its own name, newest first, with its folder, status and a **Take out** button. Drag a shot onto another to stack them; both can be undone. When Cerno isn't sure, it asks right under the file. There is no second view to pick: the filter button next to search narrows the list (status, ready to watch, notes, type, when it changed), sorts it, and can give every version its own row (personal). Folders fold away. Rows have a poster, latest version, status dot (grey in review, green approved, amber needs changes), and an unread dot for new notes since you last looked.
 - **Top bar:** shot name, version switcher (v001, v002…), the open file's own name, compare, share, session.
 
 ### Playback keys
@@ -79,7 +79,7 @@ Space play/pause, J/K/L shuttle (tap L twice for 2×), ←/→ one frame, Shift+
 
 ### Status and approval
 - Each version has a status: In review, Needs changes, Approved. Approving is one click (green check) and everyone sees who approved and when.
-- **Review lists**: a saved, ordered set of shots for a meeting or a client send. Sessions and share links are built from these.
+- **Review lists**: a saved, ordered set of files for a meeting or a client send, shared with the team. They sit right under All files; opening one shows exactly what's in it, in the order it's watched. Rename with the pencil or a double-click; add with Add files… (a whole folder at once, too), by dragging onto the list's name, by right-click or with A; drag to reorder, × to take out, all with Undo. A list keeps the version that was put in and says when a newer one is out. Files that aren't ready can be downloaded and prepared from the list. Play all, sessions, exports and client links follow the open list and its order.
 - Export notes as a PDF (frame thumbnail with drawing, text, timecode) or CSV for editors.
 
 ## 5. Live sessions

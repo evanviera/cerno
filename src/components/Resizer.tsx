@@ -20,7 +20,7 @@ export function Resizer({ side, width, def, min, max, onWidth }: Props) {
   const start = useRef<{ x: number; w: number } | null>(null);
   const dir = side === "list" ? 1 : -1;
   const set = (w: number) => onWidth(Math.round(Math.max(min, Math.min(Math.max(min, max), w))));
-  const label = side === "list" ? "Shot list width" : "Notes width";
+  const label = side === "list" ? "File list width" : "Notes width";
   return (
     <div
       className={`resizer is-${side}`}

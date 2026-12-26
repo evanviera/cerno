@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import type { LeftOut, MediaItem, ProxyProgress, QueuedJob, Shot } from "../types";
 import { etaLabel, newCopies } from "../lib/reviewable.js";
 
@@ -106,6 +106,21 @@ export function MaybeAsk({ of, shot, onSame, onDifferent }: { of: Shot; shot: Sh
       </button>
     </div>
   );
+}
+
+/** A long name wraps after a "_", "-" or ".", not in the middle of a number. */
+export function Breakable({ name }: { name: string }) {
+  return (name.match(/[^_.-]*[_.-]|[^_.-]+/g) ?? [name]).map((w, i) => (
+    <Fragment key={i}>
+      {w}
+      <wbr />
+    </Fragment>
+  ));
+}
+
+/** A picture of a file, or an empty box until there is one. */
+export function Thumb({ src }: { src: string | null }) {
+  return <span className="shot-thumb">{src ? <img src={src} alt="" loading="lazy" draggable={false} /> : <span className="shot-thumb-empty" />}</span>;
 }
 
 /** A shot's name, shortened so its scene or reel stays readable. */

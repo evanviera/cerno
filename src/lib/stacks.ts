@@ -23,7 +23,7 @@ export function shortNames(names: string[]): string[] {
 
 export const folderOf = (path: string) => path.split("/").slice(0, -1).join("/");
 
-/** A row of the Files view: every file in the folder, copies too. */
+/** Every file in the folder, copies too. */
 export interface FileRow {
   shot: Shot;
   item: MediaItem;

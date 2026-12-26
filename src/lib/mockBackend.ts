@@ -2,7 +2,7 @@ import { rangeSource } from "../player/bytes.js";
 import type { Backend } from "../ipc";
 import type { AppConfig, FileEntry } from "../types";
 import type { FolderCheck } from "./folders";
-import { extraFiles, extraIds, mockPicked, mockChecks, mockCloud, mockMaker, tellApart } from "./mockScenario.js";
+import { extraFiles, extraIds, mockPicked, mockChecks, mockCloud, mockDownloaded, mockMaker, tellApart } from "./mockScenario.js";
 
 // The browser build's stand-in for the native side: the demo project in
 // public/demo/ (made by scripts/make-demo-media.mjs) is the review folder,
@@ -113,6 +113,7 @@ export function mockBackend(): Backend {
     },
     async downloadFiles(_root, paths) {
       for (const pct of [0, 1]) for (const h of listeners.get("download") ?? []) h({ path: paths[0], pct });
+      mockDownloaded(paths);
     },
     async copiesHere(_root, ids) {
       return cloud.where(ids);

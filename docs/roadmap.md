@@ -163,6 +163,18 @@ Evan, Dec 24: give a client a download link for a big file or a folder of EXRs, 
 - [x] Folders and image sequences: written straight into a folder in Chrome and Edge, one zip elsewhere
 - [ ] Deliveries on the Client links page, seen by the whole team
 
+## Review lists that make sense
+
+Evan, Dec 26: can't rename a list, a list with one file shows every file, and nobody can tell Shots from Files. Simplify it, and filter files.
+
+- [x] A list shows only what's in it, also files nobody has prepared yet (they were saved with a blank id that matched all of them)
+- [x] Rename, duplicate and delete lists; reorder, take out, Undo
+- [x] Add files: a dialog with whole folders, search and Shift; drag onto the list, right-click, or A
+- [x] Two people changing one list at once both keep their changes (format 8)
+- [x] A list says what isn't ready and gets it ready, and says when a newer version is out
+- [x] Playing through, ↑↓, sessions, exports and client links follow the list's order
+- [x] One list of files instead of Shots and Files, with filters, sorting and folding folders
+
 ## Later
 
 - Fold Snapback in

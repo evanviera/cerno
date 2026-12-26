@@ -25,7 +25,7 @@ import { browserSecret } from "./useShareLink.js";
 import { saveCopy } from "./download.js";
 
 /** Commands the client viewer has no use for. */
-const APP_ONLY: Command[] = ["playAll", "guides", "fullScreen", "toggleList", "toggleNotes"];
+const APP_ONLY: Command[] = ["playAll", "addToList", "guides", "fullScreen", "toggleList", "toggleNotes"];
 const NO_GUIDES = { matte: null, matteOpacity: 0.85, guideThirds: false, guideSafe: false, guideCenter: false };
 
 // The review a client sees in their browser: the versions they were sent,

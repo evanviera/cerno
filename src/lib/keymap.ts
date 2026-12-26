@@ -30,6 +30,7 @@ export type Command =
   | "note"
   | "compare"
   | "approve"
+  | "addToList"
   | "mute"
   | "speed1"
   | "speed2"
@@ -90,10 +91,11 @@ export const COMMANDS: CommandInfo[] = [
   { id: "nextNote", label: "Next note", keys: ["Shift+ArrowDown"], group: "Move" },
   { id: "prevVersion", label: "Previous version", keys: ["["], group: "Review" },
   { id: "nextVersion", label: "Next version", keys: ["]"], group: "Review" },
-  { id: "prevShot", label: "Previous shot", keys: ["ArrowUp"], group: "Review" },
-  { id: "nextShot", label: "Next shot", keys: ["ArrowDown"], group: "Review" },
+  { id: "prevShot", label: "Previous file", keys: ["ArrowUp"], group: "Review" },
+  { id: "nextShot", label: "Next file", keys: ["ArrowDown"], group: "Review" },
   { id: "note", label: "Write a note on this frame", keys: ["N"], group: "Review" },
   { id: "approve", label: "Approve this version", keys: ["Shift+A"], group: "Review" },
+  { id: "addToList", label: "Add to a review list", keys: ["A"], group: "Review" },
   { id: "draw", label: "Draw on the frame", keys: ["D"], group: "Draw" },
   { id: "eraser", label: "Eraser", keys: ["E"], group: "Draw" },
   { id: "moveTool", label: "Move or restyle a stroke", keys: ["V"], group: "Draw" },
@@ -112,7 +114,7 @@ export const COMMANDS: CommandInfo[] = [
   { id: "guides", label: "Guides on / off", keys: ["Shift+G"], group: "View" },
   { id: "fullScreen", label: "Full screen", keys: ["F"], group: "View" },
   { id: "leave", label: "Leave full screen", keys: ["Escape"], group: "View", fixed: true },
-  { id: "toggleList", label: "Show or hide shots", keys: ["Mod+1"], group: "View" },
+  { id: "toggleList", label: "Show or hide files", keys: ["Mod+1"], group: "View" },
   { id: "toggleNotes", label: "Show or hide notes", keys: ["Mod+2"], group: "View" },
   { id: "help", label: "Keyboard shortcuts", keys: ["?"], group: "View" }
 ];

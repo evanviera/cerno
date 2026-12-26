@@ -18,15 +18,17 @@ export interface ExportRow {
   notes: Note[];
 }
 
-export function rowsFor(shots: Shot[], state: ReviewState, metas: Record<string, MediaMeta>, only?: Set<string>): ExportRow[] {
+/** `only`: a review list's versions (ids), in its order. */
+export function rowsFor(shots: Shot[], state: ReviewState, metas: Record<string, MediaMeta>, only?: string[]): ExportRow[] {
   const rows: ExportRow[] = [];
   for (const shot of shots)
     for (const item of shot.versions) {
-      if (!item.id || (only && !only.has(item.id))) continue;
+      if (!item.id || (only && !only.includes(item.id))) continue;
       const notes = state.notes.get(item.id) ?? [];
       if (notes.length || only) rows.push({ shot, item, meta: metas[item.id], notes });
     }
-  return rows;
+  // A review list's own order.
+  return only ? rows.sort((a, b) => only.indexOf(a.item.id) - only.indexOf(b.item.id)) : rows;
 }
 
 export function notesCsv(rows: ExportRow[], state: ReviewState): string {
