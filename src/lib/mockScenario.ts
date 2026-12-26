@@ -8,7 +8,9 @@ import { zip } from "./zip.js";
 // one, and a pretend maker works through the line. "versions" adds files whose
 // names make versions hard to tell; "lookalike" a new version that differs from
 // the last one only in the middle. "cloud" keeps the demo's review copies online
-// only until a live session fetches them. "long" adds a six-minute cut.
+// only until a live session fetches them. "long" adds a six-minute cut. "online"
+// adds dated folders of cuts nobody has prepared, online only, so they have no
+// id until they're downloaded.
 
 const EXTRA: { file: FileEntry; id: string; verdict: MediaCheck["verdict"]; reason?: string }[] = [
   { file: { path: "sh040/sh040_comp_v001.mov", size: 900_000_000, mtime: 1797340000000, local: true }, id: "aa00000000000001", verdict: "ok" },
@@ -49,7 +51,17 @@ export function tellApart(paths: string[]): boolean {
 
 const LONG = { path: "qa/long_cut_v001.mov", id: "dd00000000000001" };
 
+// "online": an editorial folder in the cloud. Three versions of one cut, and one of each of the others.
+const ONLINE = ["2026-01-08/Lamplight_Feature_Roughcut_20260108_v1.mp4", "2026-01-09/Lamplight_Feature_Roughcut_20260109_v2.mp4", "2026-01-12/Lamplight_Feature_Roughcut_20260112_v3.mp4", "2026-01-12/Lamplight_SelectScenes_v01.mp4", "2026-01-13/Lamplight_Harbor_SoundTest_v01.mp4"];
+const downloaded = new Set<string>();
+
+/** Downloaded now: it's on this disk, and has an id. */
+export function mockDownloaded(paths: string[]): void {
+  for (const p of paths) downloaded.add(p);
+}
+
 export function extraFiles(): FileEntry[] {
+  if (scenario() === "online") return ONLINE.map((path, i) => ({ path, size: 3_200_000_000 + i, mtime: 1797340000000 + i, local: downloaded.has(path) }));
   if (scenario() === "long") return [{ path: LONG.path, size: 900_000_000, mtime: 1797340000000, local: true }];
   if (scenario() === "lookalike") return [{ path: LOOKALIKE.path, size: 50_000_000, mtime: 1797340000000, local: true }];
   if (scenario() === "versions") return MESSY.map((m, i) => ({ path: m.path, size: 50_000_000 + parseInt(m.id.slice(-2) || "99", 16), mtime: 1797340000000 + i, local: m.local ?? true }));
@@ -57,6 +69,7 @@ export function extraFiles(): FileEntry[] {
 }
 
 export function extraIds(ids: Record<string, string>): Record<string, string> {
+  if (scenario() === "online") return Object.fromEntries(ONLINE.map((p, i) => [p, downloaded.has(p) ? `ee0000000000000${i + 1}` : ""]));
   if (scenario() === "long") return { [LONG.path]: LONG.id };
   if (scenario() === "lookalike") return { [LOOKALIKE.path]: toldApart ? LOOKALIKE.id : ids[LOOKALIKE.like] };
   if (scenario() === "versions") return Object.fromEntries(MESSY.map((m) => [m.path, m.id]));
@@ -75,7 +88,7 @@ export function mockCloud(emit: (event: string, payload: unknown) => void) {
   const here = new Set<string>();
   let turn = 0;
   return {
-    where: (ids: string[]): CopyState[] => ids.map((id) => (/^(aa|bb|cc)/.test(id) ? "none" : scenario() === "cloud" && !here.has(id) ? "cloud" : "here")),
+    where: (ids: string[]): CopyState[] => ids.map((id) => (/^(aa|bb|cc|ee)/.test(id) ? "none" : scenario() === "cloud" && !here.has(id) ? "cloud" : "here")),
     async fetch(id: string): Promise<boolean> {
       const mine = ++turn;
       for (let i = 1; i <= 10; i += 1) {

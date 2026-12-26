@@ -59,7 +59,7 @@ export function TopBar({ shot, item, status, mark, compare, compareWith, onVersi
   const tabs = useRef<HTMLDivElement>(null);
   useEffect(() => {
     tabs.current?.querySelector(".version.is-on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [item.id]);
+  }, [item]);
   return (
     <header className="top-bar">
       <div className="top-title">
@@ -70,10 +70,10 @@ export function TopBar({ shot, item, status, mark, compare, compareWith, onVersi
           <div className="versions" ref={tabs} role="tablist" aria-label="Versions">
             {shot.versions.map((v) => (
               <button
-                key={v.id || v.name}
+                key={v.id || v.paths[0] || v.name}
                 role="tab"
-                aria-selected={v.id === item.id}
-                className={`version ${v.id === item.id ? "is-on" : ""} ${v.id === compareWith ? "is-compare" : ""}`}
+                aria-selected={v === item}
+                className={`version ${v === item ? "is-on" : ""} ${v.id === compareWith ? "is-compare" : ""}`}
                 data-testid="version"
                 onClick={() => onVersion(v)}
                 onContextMenu={(e) => onEditVersions && (e.preventDefault(), onEditVersions())}
@@ -153,7 +153,7 @@ export function TopBar({ shot, item, status, mark, compare, compareWith, onVersi
                   With {v.label}
                 </button>
               ))}
-              {elsewhere.length > 0 && <div className="menu-note">Another shot</div>}
+              {elsewhere.length > 0 && <div className="menu-note">Another file</div>}
               {elsewhere.length > 0 && (
                 <div className="menu-scroll" data-testid="compare-elsewhere">
                   {elsewhere.map(({ shot: s, item: v }) => (

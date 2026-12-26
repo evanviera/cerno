@@ -55,7 +55,8 @@ export interface EventBody {
   /** The note or reply an event acts on. */
   target?: string;
   status?: Status;
-  list?: { id: string; name: string; items: string[] };
+  /** `was`: a review list as its author saw it, so two people's changes to it both count (lib/lists). */
+  list?: { id: string; name: string; items: string[]; was?: { name: string; items: string[] } };
   share?: ShareInfo;
   /** From someone reviewing through a client link. */
   client?: boolean;

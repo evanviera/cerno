@@ -1,5 +1,7 @@
 // Personal settings: stay on this computer (localStorage), never in the folder.
 
+import type { Order } from "./browse";
+
 export type Theme = "dark" | "graphite" | "storm" | "ash" | "fog" | "light";
 export const THEMES: { id: Theme; name: string }[] = [
   { id: "dark", name: "Dark" },
@@ -28,10 +30,10 @@ export interface Prefs {
   penColor: string;
   penWidth: number;
   muted: boolean;
-  /** Shot list: newest activity first, or by name. */
-  sort: "name" | "recent";
-  /** The list on the left: shots with their versions stacked, or every file on its own. */
-  listView: "shots" | "files";
+  /** All files: by folder, newest first, or by name. */
+  order: Order;
+  /** A file's versions share its row in the list, or each has its own. */
+  groupVersions: boolean;
   /** Guides over the frame: a matte at this shape (2.39 for 2.39:1), or none. */
   matte: number | null;
   /** How dark the matte bars are, 0–1. */
@@ -62,8 +64,8 @@ const DEFAULTS: Prefs = {
   penColor: "#ff5a4f",
   penWidth: 0.006,
   muted: false,
-  sort: "name",
-  listView: "shots",
+  order: "folder",
+  groupVersions: true,
   matte: null,
   matteOpacity: 0.85,
   guideThirds: false,

@@ -32,11 +32,6 @@
   white-space: nowrap;
 }
 
-/* Shots or Files, above the list. */
-.list-view {
-  padding: var(--ui-space-4) var(--ui-space-4) 0;
-}
-
 /* A shot with several versions: a stack, with a button to open it. */
 .shot-row {
   position: relative;

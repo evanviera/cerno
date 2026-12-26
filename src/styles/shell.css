@@ -70,8 +70,14 @@ body.is-resizing * {
   --ui-text-strong: #f2f2f2;
   --ui-surface-hover: #262626;
   --ui-surface-2: #1c1c1c;
+  --ui-surface-3: #262626;
   --ui-input: #151515;
   --ui-border: #3c3c3c;
+  --ui-border-soft: #2c2c2c;
+  --ui-text-faint: #8f8f8f;
+  --ui-accent-text: var(--ui-accent-text-dark);
+  --ui-success: #6fb894;
+  --ui-danger: #e0857d;
 }
 
 .side-head {
@@ -111,10 +117,6 @@ body.is-resizing * {
 
 .side-title svg {
   flex: none;
-}
-
-.side-search {
-  padding: 0 var(--ui-space-5) var(--ui-space-4);
 }
 
 .side-search input {

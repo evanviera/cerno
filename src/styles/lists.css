@@ -1,0 +1,460 @@
+/* The list on the left: review lists, search and filters, an open list, and adding files to one. */
+
+/* A menu or panel opened at a point of the window. */
+.menu.popover {
+  position: fixed;
+  right: auto;
+  z-index: 70;
+}
+
+.menu-item:focus-visible {
+  background: var(--ui-surface-hover);
+  box-shadow: none;
+}
+
+.menu-check {
+  flex: none;
+  width: 12px;
+  color: var(--ui-text-muted);
+  text-align: center;
+}
+
+.menu-note kbd {
+  float: right;
+}
+
+/* Review lists. */
+.side-lists {
+  max-height: 232px;
+  overflow-y: auto;
+}
+
+.side-list {
+  display: flex;
+  align-items: center;
+  border-radius: var(--ui-radius-sm);
+}
+
+.side-list:hover {
+  background: var(--ui-surface-hover);
+}
+
+.side-list.is-on {
+  background: var(--ui-surface-2);
+}
+
+.side-list.is-drop {
+  outline: 1px solid var(--ui-accent);
+  outline-offset: -1px;
+}
+
+.side-list .side-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.side-list .side-row:hover {
+  background: none;
+}
+
+.side-list.is-on .side-row {
+  color: var(--ui-text-strong);
+}
+
+.side-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-row .side-count {
+  padding-left: var(--ui-space-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.side-rename {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 28px;
+  padding: 0;
+  color: var(--ui-text-faint);
+  background: none;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+}
+
+.side-rename:hover {
+  color: var(--ui-text-strong);
+}
+
+.side-name {
+  width: 100%;
+  height: 28px;
+  padding: 0 var(--ui-space-4);
+  color: var(--ui-text-strong);
+  font-size: var(--ui-text-sm);
+  background: var(--ui-input);
+  border: 1px solid var(--ui-accent-border);
+  border-radius: var(--ui-radius-sm);
+  outline: none;
+  user-select: text;
+}
+
+.side-name:focus {
+  box-shadow: none;
+}
+
+.side-hint {
+  margin: 0;
+  padding: 0 var(--ui-space-4) var(--ui-space-3);
+  color: var(--ui-text-faint);
+  font-size: var(--ui-text-xs);
+}
+
+/* Search and filters. */
+.side-search {
+  padding: var(--ui-space-4) var(--ui-space-4) var(--ui-space-3);
+}
+
+.search-row {
+  display: flex;
+  gap: var(--ui-space-2);
+  align-items: center;
+}
+
+.search-row input {
+  flex: 1;
+  min-width: 0;
+  user-select: text;
+}
+
+.search-row input::-webkit-search-cancel-button {
+  filter: grayscale(1);
+}
+
+.search-row .icon-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  align-items: center;
+  margin-top: var(--ui-space-3);
+}
+
+.filter-chips .link {
+  padding: 0 var(--ui-space-3);
+  font-size: var(--ui-text-xs);
+}
+
+.filter-chip {
+  display: inline-flex;
+  gap: var(--ui-space-2);
+  align-items: center;
+  height: 22px;
+  padding: 0 var(--ui-space-2) 0 var(--ui-space-4);
+  color: var(--ui-text);
+  font-size: var(--ui-text-xs);
+  background: var(--ui-surface-3);
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+}
+
+.filter-chip svg {
+  width: 11px;
+  color: var(--ui-text-faint);
+}
+
+.filter-chip:hover {
+  background: var(--ui-surface-hover);
+}
+
+.menu.filter-panel {
+  width: 372px;
+  max-width: calc(100vw - 16px);
+  padding: var(--ui-space-4);
+}
+
+.filter-row {
+  display: flex;
+  gap: var(--ui-space-4);
+  align-items: baseline;
+  padding: var(--ui-space-2) 0;
+}
+
+.filter-label {
+  flex: none;
+  width: 62px;
+  padding-left: var(--ui-space-3);
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-xs);
+}
+
+.filter-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+}
+
+.filter-option {
+  height: 26px;
+  padding: 0 var(--ui-space-4);
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-xs);
+  background: var(--ui-surface-2);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+}
+
+.filter-option:hover {
+  color: var(--ui-text-strong);
+}
+
+/* Blue is for what's selected. */
+.filter-option.is-on {
+  color: var(--ui-accent-text);
+  background: var(--ui-accent-soft);
+}
+
+.found {
+  padding: var(--ui-space-1) var(--ui-space-3);
+  color: var(--ui-text-faint);
+  font-size: var(--ui-text-xs);
+}
+
+/* Folders fold. */
+button.dir-label {
+  display: flex;
+  gap: var(--ui-space-2);
+  align-items: center;
+  width: 100%;
+  padding-left: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: none;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+}
+
+button.dir-label:hover {
+  color: var(--ui-text-muted);
+}
+
+.dir-label svg,
+.stack-toggle svg {
+  flex: none;
+  transition: transform var(--ui-duration-fast);
+}
+
+.dir-label[aria-expanded="false"] svg,
+.stack-toggle[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+
+.file-name .dot,
+.file-name .at-mark {
+  display: inline-block;
+  margin-right: var(--ui-space-2);
+  vertical-align: middle;
+}
+
+/* An open list: what's in it, and what to do with all of it. */
+.list-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-2) var(--ui-space-3) var(--ui-space-4);
+}
+
+.list-facts,
+.list-wait {
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-xs);
+}
+
+.list-wait .link {
+  color: var(--ui-accent-text);
+  font-size: var(--ui-text-xs);
+  text-align: left;
+}
+
+.list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+}
+
+.list-item {
+  position: relative;
+  border-radius: var(--ui-radius-lg);
+}
+
+.list-item .shot:disabled {
+  cursor: default;
+}
+
+.list-item .shot {
+  gap: var(--ui-space-4);
+  padding-right: 24px;
+}
+
+.list-item.is-dragged {
+  opacity: 0.4;
+}
+
+/* Where a dragged row will go. */
+.list-item.is-before::before,
+.list-item.is-after::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  height: 2px;
+  background: var(--ui-accent);
+  border-radius: var(--ui-radius-pill);
+  pointer-events: none;
+}
+
+.list-item.is-before::before {
+  top: -1px;
+}
+
+.list-item.is-after::after {
+  bottom: -1px;
+}
+
+.list-number {
+  flex: none;
+  min-width: 14px;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-text-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.list-out {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--ui-text-faint);
+  background: none;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.list-item:hover .list-out,
+.list-out:focus-visible {
+  opacity: 1;
+}
+
+.list-out:hover {
+  color: var(--ui-text-strong);
+  background: var(--ui-surface-3);
+}
+
+.list-newer {
+  display: block;
+  margin: 0 0 var(--ui-space-3) 114px;
+  color: var(--ui-accent-text);
+  font-size: var(--ui-text-xs);
+}
+
+.list-empty {
+  padding: var(--ui-space-5) var(--ui-space-4);
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-sm);
+}
+
+.list-empty p {
+  margin: 0 0 var(--ui-space-5);
+}
+
+.list-empty p:last-child {
+  margin: var(--ui-space-5) 0 0;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-text-xs);
+}
+
+.list-empty b {
+  color: var(--ui-text-strong);
+  font-weight: var(--ui-weight-medium);
+}
+
+/* Add files. */
+.dialog-body > .side-search {
+  padding: var(--ui-space-5) 0 var(--ui-space-4);
+}
+
+.add-rows {
+  user-select: none;
+  height: 52vh;
+  margin: 0 calc(-1 * var(--ui-space-4));
+  overflow-y: auto;
+}
+
+.add-folder,
+.add-row {
+  display: flex;
+  gap: var(--ui-space-5);
+  align-items: center;
+  padding: var(--ui-space-2) var(--ui-space-4);
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+}
+
+.add-folder {
+  padding-top: var(--ui-space-5);
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-xs);
+}
+
+.add-row:hover {
+  background: var(--ui-surface-hover);
+}
+
+.add-row.is-there {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.add-row .shot-thumb {
+  width: 58px;
+  height: 32px;
+}
+
+.add-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.add-row .add-name {
+  color: var(--ui-text-strong);
+  font-size: var(--ui-text-sm);
+  overflow-wrap: anywhere;
+}
+
+.add-rows input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--ui-accent);
+}

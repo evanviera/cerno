@@ -6,7 +6,7 @@ import { bytesToHex, randomBytes } from "@noble/hashes/utils.js";
 // written once, when someone sets the folder up, and after that only its name changes.
 
 export const DATA_DIR = "cerno-data";
-export const FORMAT_VERSION = 7;
+export const FORMAT_VERSION = 8;
 
 export const paths = {
   project: `${DATA_DIR}/project.json`,
@@ -90,7 +90,9 @@ Ed25519 public key (hex) and \`sig\` its signature of the id bytes. Lines that f
 
 Kinds: note { media, frame, frameEnd?, text, drawing? }, reply { target, text }, edit { target, text?, drawing? },
 delete { target }, resolve { target }, reopen { target }, status { media, status: review|changes|approved },
-list { list: { id, name, items: [media ids] } }, unlist { target }, share { share }, unshare { target },
+list { list: { id, name, items, was?: { name, items } } } (a review list, whole, in order; an item is a media id, or
+"path:<file in the folder>" for a file that has no id yet; \`was\` is the list its author saw, so two people's changes
+at once both count), unlist { target }, share { share }, unshare { target },
 group { list: { id: shot key, name, items: [media ids and "name:<trail>"] } } (these files, and later ones with those
 names, belong to that shot; an empty id puts them back to automatic), number { media, text: "12" } (a version's number
 set by hand; empty text for the file's own), profile { email? } (name is the event's name).

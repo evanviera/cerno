@@ -24,6 +24,7 @@ test("versions are found across folders, and different things stay apart", async
   // The copy in "to client" isn't listed again, and the dialog says it's there.
   await expect(page.locator('.shot[data-shot^="TE_sh070"]')).toHaveCount(1);
   await shot(page, "TE_sh070_comp").click({ button: "right" });
+  await page.getByRole("button", { name: "Edit versions…" }).click();
   await expect(page.getByTestId("version-row").nth(1)).toContainText("1 more copy");
 });
 
@@ -42,6 +43,7 @@ test("a question about a file is answered once", async ({ page }) => {
 test("combine, renumber, separate and go back to automatic; it lasts", async ({ page }) => {
   await open(page);
   await shot(page, "sh080_anim").click({ button: "right" });
+  await page.getByRole("button", { name: "Edit versions…" }).click();
   const dialog = page.getByTestId("versions-dialog");
   await dialog.locator('[data-testid="combine-with"][data-shot="sh080_performance"]').click();
   await expect(dialog.getByTestId("version-row")).toHaveCount(2);
@@ -64,6 +66,7 @@ test("combine, renumber, separate and go back to automatic; it lasts", async ({ 
   await expect(dialog.getByTestId("version-row")).toHaveCount(1);
   await dialog.getByRole("button", { name: "Done" }).click();
   await shot(page, "sh080_performance").click({ button: "right" });
+  await page.getByRole("button", { name: "Edit versions…" }).click();
   await dialog.getByTestId("automatic").click();
   await expect(dialog.getByTestId("automatic")).toHaveCount(0);
   await expect(dialog.getByLabel("Version number of sh080_performance_v003.mov")).toHaveValue("3");
@@ -90,19 +93,17 @@ test("a stack shows its files, by their own names", async ({ page }) => {
   await expect(rows).toHaveCount(0);
 });
 
-test("the Files view lists every file on its own, and is remembered", async ({ page }) => {
+test("every version on its own, if you'd rather, and it's remembered", async ({ page }) => {
   await open(page);
-  await page.getByTestId("view-files").click();
-  await expect(page.getByTestId("shot")).toHaveCount(0);
-  const file = (name: string) => page.getByTestId("file").filter({ hasText: name });
-  await expect(file("TE_sh070_comp")).toHaveCount(3);
-  await expect(file("TE_sh070_comp.v001.mov")).toContainText("v001 of TE_sh070_comp");
-  await expect(file("TE_sh070_comp_v002_warmer.mov").nth(1)).toContainText("Same file as in delivery/2026-12-21");
-  await expect(file("sh080_performance_v003.mov")).toContainText("No other versions");
-  await file("sh010_anim_v001.mov").click();
+  await page.getByTestId("filter").click();
+  await page.getByRole("button", { name: "Each on its own" }).click();
+  await page.keyboard.press("Escape");
+  await expect(shot(page, "TE_sh070_comp.v001.mov")).toContainText("one of 2 versions");
+  await expect(shot(page, "TE_sh070_comp_v002_warmer.mov")).toHaveCount(1);
+  await shot(page, "sh010_anim_v001.mov").click();
   await expect(page.getByTestId("file-name")).toHaveText("sh010_anim_v001.mov");
   await page.reload();
-  await expect(page.getByTestId("file").first()).toBeVisible();
+  await expect(shot(page, "sh010_anim_v001.mov")).toBeVisible();
 });
 
 test("drag a shot onto another to stack them, take one out, and undo", async ({ page }) => {

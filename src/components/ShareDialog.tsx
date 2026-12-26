@@ -3,7 +3,7 @@ import type { Backend } from "../ipc";
 import type { AppConfig, MediaItem, Shot } from "../types";
 import type { Project } from "./useProject";
 import type { Shares } from "./useShares";
-import type { ReviewList } from "../lib/state";
+import type { OpenList } from "./useLists";
 import type { ShareInfo } from "../lib/events";
 import { finishSignIn, normalizeEmail, startSignIn } from "../lib/account.js";
 import { sizeLabel } from "../lib/reviewable.js";
@@ -17,7 +17,8 @@ interface Props {
   onConfig: (c: AppConfig) => void;
   item: MediaItem;
   shot: Shot | null;
-  list: ReviewList | null;
+  /** The review list that's open. */
+  open: OpenList | null;
   onClose: () => void;
   flash: (t: string) => void;
   onLive?: (s: ShareInfo) => void;
@@ -85,9 +86,12 @@ export function SignIn({ backend, config, onConfig }: Pick<Props, "backend" | "c
   );
 }
 
-export function ShareDialog({ backend, project, shares, config, onConfig, item, shot, list, onClose, flash, onLive, onLinks, onPost }: Props) {
-  const [what, setWhat] = useState<"version" | "shot" | "list">(list ? "list" : "version");
-  const [title, setTitle] = useState(list ? list.name : `${shot?.name ?? item.name} ${item.label}`);
+export function ShareDialog({ backend, project, shares, config, onConfig, item, shot, open, onClose, flash, onLive, onLinks, onPost }: Props) {
+  const [what, setWhat] = useState<"version" | "shot" | "list">(open?.entries.length ? "list" : "version");
+  const list = open?.list;
+  /** As typed; until then it says what's being sent. */
+  const [typed, setTitle] = useState<string | null>(null);
+  const title = typed ?? { list: list?.name ?? "", shot: shot?.name ?? item.name, version: `${shot?.name ?? item.name} ${item.label}` }[what];
   const [days, setDays] = useState(14);
   const [password, setPassword] = useState("");
   const [downloads, setDownloads] = useState(false);
@@ -108,12 +112,9 @@ export function ShareDialog({ backend, project, shares, config, onConfig, item, 
     void shares.needsSignIn().then(setSignIn);
   }, [shares, config.account]);
 
-  const items = (() => {
-    const all = project.shots.flatMap((s) => s.versions);
-    if (what === "list" && list) return all.filter((v) => list.items.includes(v.id));
-    if (what === "shot" && shot) return shot.versions.filter((v) => v.id);
-    return [item];
-  })().filter((v) => project.metas[v.id]);
+  const wanted = what === "list" && open ? open.items : what === "shot" && shot ? shot.versions : [item];
+  const items = wanted.filter((v) => project.metas[v.id]);
+  const missing = wanted.length - items.length;
 
   const { sizeOf, storage: askStorage } = shares;
   const ids = items.map((v) => v.id).join();
@@ -210,6 +211,11 @@ export function ShareDialog({ backend, project, shares, config, onConfig, item, 
               </button>
             )}
           </div>
+          {missing > 0 && (
+            <p className="muted small" data-testid="share-missing">
+              {items.length ? `${missing} of ${wanted.length} files aren't ready to watch yet, so they won't be in the link.` : wanted.length === 1 ? "This file isn't ready to watch yet. Prepare it first." : "None of these files are ready to watch yet. Prepare them first."}
+            </p>
+          )}
           <label className="field-label">Title the client sees</label>
           <input className="field" value={title} onChange={(e) => setTitle(e.target.value)} />
           <div className="field-row">
