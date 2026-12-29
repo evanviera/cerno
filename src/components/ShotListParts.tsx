@@ -1,5 +1,6 @@
 import { Fragment, useState } from "react";
 import type { LeftOut, MediaItem, ProxyProgress, QueuedJob, Shot } from "../types";
+import type { Note } from "../lib/state";
 import { etaLabel, newCopies } from "../lib/reviewable.js";
 
 // The shot list's preparing line, each row's note, and the files left out.
@@ -105,6 +106,16 @@ export function MaybeAsk({ of, shot, onSame, onDifferent }: { of: Shot; shot: Sh
         No
       </button>
     </div>
+  );
+}
+
+/** Under a file the search found by one of its notes: the note, one click away. */
+export function FoundNote({ n, label, onOpen }: { n: Note; label?: string; onOpen: (n: Note) => void }) {
+  return (
+    <button className="found-note" data-testid="found-note" title="Go to this note" onClick={() => onOpen(n)}>
+      <span className="found-text">{n.text || "A drawing"}</span>
+      <span className="faint">{[n.name, label].filter(Boolean).join(" · ")}</span>
+    </button>
   );
 }
 

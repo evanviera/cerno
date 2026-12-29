@@ -175,6 +175,25 @@ Evan, Dec 26: can't rename a list, a list with one file shows every file, and no
 - [x] Playing through, ↑↓, sessions, exports and client links follow the list's order
 - [x] One list of files instead of Shots and Files, with filters, sorting and folding folders
 
+## 0.8.1 What a TV editor and producer ran into
+
+Evan, Dec 29: review Cerno as a user, on a TV or film production, then correct what's wrong.
+
+- [x] PDF and frame exports keep every note's picture, however far apart the notes are, and say so if one can't be read
+- [x] Client links on phones (upright and on their side) and upright tablets: the picture right across, notes and buttons under it
+- [x] A note stays on the frame where you started writing, also when you click into the box while it plays
+- [x] Notes from earlier versions can be opened, answered and resolved, and count as open on the new one
+- [x] Play the list through starts playing
+- [x] Notes and the timeline's preview show timecode, search finds notes, Export sits at the top of the notes, and files nobody has judged have no status
+- [x] End timecodes in the CSV; the smallest window keeps the file's name and versions
+
+Found in the same review, not started:
+
+- [ ] Notes as markers for Avid, Premiere and Resolve
+- [ ] Notes that follow a recut
+- [ ] One page of every open note in an episode, with who does what
+- [ ] Watermarks on client links
+
 ## Later
 
 - Fold Snapback in

@@ -7,7 +7,8 @@ import type { Prefs } from "../lib/prefs";
 import { useProject } from "./useProject.js";
 import { useMedia, type MediaLoader } from "../player/useMedia.js";
 import type { PlayerState } from "../player/player";
-import { noteBeside, statusOf } from "../lib/state.js";
+import { noteBeside, shownStatus } from "../lib/state.js";
+import { sameMoment } from "../lib/timecode.js";
 import { latest, findMedia } from "../lib/shots.js";
 import { finder, refOf, type Hit } from "../lib/lists.js";
 import { PANEL } from "../lib/prefs.js";
@@ -16,7 +17,7 @@ import { useNoteMarks } from "./useNoteMarks.js";
 import { folderName } from "../lib/folder.js";
 import { ShotList } from "./ShotList.js";
 import { StageWait } from "./StageWait.js";
-import { TopBar } from "./TopBar.js";
+import { Menu, TopBar } from "./TopBar.js";
 import { Viewer, type CompareMode } from "./Viewer.js";
 import { Transport } from "./Transport.js";
 import { NotesPanel, type NotesPanelHandle } from "./NotesPanel.js";
@@ -39,6 +40,10 @@ import { ClientLinks } from "./ClientLinks.js";
 import { useShares } from "./useShares.js";
 import { useSuite, SuitePicker } from "./SuiteActions.js";
 import { MoreMenu } from "./MoreMenu.js";
+import { ExportMenu } from "./ExportMenu.js";
+import { Download } from "./Icons.js";
+import { useNoteJump } from "./useNoteJump.js";
+import { usePlayThrough } from "./usePlayThrough.js";
 import { ViewControls } from "./ViewControls.js";
 import { useView } from "./useView.js";
 import { useWave } from "./useWave.js";
@@ -149,18 +154,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
 
   /** What ↑↓ and playing through go by: the open review list, or every file. */
   const order = useMemo(() => (open ? open.entries.flatMap((e) => (e.hit ? [e.hit] : [])) : shots.map((s): Hit => ({ shot: s, item: latest(s) }))), [open, shots]);
-  const autoPlay = useRef(false);
-  const playHit = (h: Hit) => {
-    autoPlay.current = true;
-    pickHit(h);
-  };
-  // Playing through: at the end of one item, the next one plays.
-  const playNext = useRef<() => void>(() => {});
-  playNext.current = () => {
-    const all = order.filter((h) => ready(h.item.id));
-    const at = all.findIndex((h) => h.item === item);
-    if (at >= 0 && all[at + 1]) playHit(all[at + 1]);
-  };
+  const through = usePlayThrough({ player: media.player, shot, item, order, ready, on: prefs.playAll, setOn: (playAll) => setPrefs({ playAll }), onPick: pickHit, flash });
 
   useEffect(() => {
     if (!media.player) {
@@ -169,21 +163,9 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
     }
     const player = media.player;
     player.setMuted(prefs.muted);
-    if (prefsRef.current.playAll) player.setLooping(false);
-    player.onEnd = () => prefsRef.current.playAll && playNext.current();
-    if (autoPlay.current) {
-      autoPlay.current = false;
-      player.play();
-    }
-    const stop = player.subscribe(setPstate);
-    return () => {
-      stop();
-      if (player.onEnd) player.onEnd = null;
-    };
+    return player.subscribe(setPstate);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [media.player]);
-  const prefsRef = useRef(prefs);
-  prefsRef.current = prefs;
 
   // Copies made again while you're on them (their color put right) open where you were.
   const lastAt = useRef({ id: "", frame: 0 });
@@ -208,8 +190,8 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
       .slice(0, shot.versions.indexOf(item))
       .filter((v) => v.id)
       .reverse()
-      .map((v) => ({ label: v.label, notes: (state.notes.get(v.id) ?? []).filter((n) => !n.resolved) }));
-  }, [prefs.carryNotes, shot, item, state]);
+      .map((v) => ({ label: v.label, meta: metas[v.id] ?? null, notes: (state.notes.get(v.id) ?? []).filter((n) => !n.resolved) }));
+  }, [prefs.carryNotes, shot, item, state, metas]);
 
   const { unread, mentioned, team } = useNoteMarks({ backend, state, shots, me, myName: config.name, current: item?.id || null, notes, notify: prefs.notifyMentions });
 
@@ -249,10 +231,24 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
 
   const selectNote = (n: Note) => {
     setActiveNote(n.id);
-    if (n.media !== item?.id) return;
     media.player?.pause();
-    void media.player?.seek(n.frame);
+    // A note from an earlier version: the same moment in this one, to see whether it was dealt with.
+    const from = metas[n.media];
+    void media.player?.seek(n.media === item?.id || !from || !meta ? n.frame : sameMoment(n.frame, from.fps, meta.fps));
   };
+  const jump = useNoteJump({
+    player: media.player,
+    item,
+    shots,
+    onHere: selectNote,
+    onPick: (s, v, n) => {
+      pick(s, v);
+      setActiveNote(n.id);
+    }
+  });
+  const jumpRef = useRef(jump);
+  jumpRef.current = jump;
+  const openNote = useCallback((n: Note) => (setPrefs({ showNotes: true }), jumpRef.current(n)), [setPrefs]);
 
   const drawing = useNoteDrawing({
     itemId: item?.id ?? null,
@@ -264,10 +260,10 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
     remove: (n) => project.add({ kind: "delete", target: n.id }).then(() => true),
     flash
   });
-  const saveNote = async (text: string, range: boolean) => {
+  const saveNote = async (text: string, range: boolean, at: number) => {
     if (!item?.id) return;
     const loop = pstate?.loop;
-    const e = await project.add({ kind: "note", media: item.id, frame: range && loop ? loop.in : frame, frameEnd: range && loop ? loop.out : undefined, text, drawing: drawing.strokes.length ? drawing.strokes : undefined });
+    const e = await project.add({ kind: "note", media: item.id, frame: range && loop ? loop.in : at, frameEnd: range && loop ? loop.out : undefined, text, drawing: drawing.strokes.length ? drawing.strokes : undefined });
     drawing.reset();
     drawing.setTool((t) => (t === "pointer" ? t : null));
     setActiveNote(e.id);
@@ -285,12 +281,6 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   };
   const p = media.player;
 
-  const togglePlayAll = () => {
-    const on = !prefs.playAll;
-    setPrefs({ playAll: on });
-    p?.setLooping(!on);
-    flash(on ? "Playing the list through" : "Looping this one");
-  };
   const toggleGuides = () => {
     const on = !!prefs.matte || prefs.guideThirds || prefs.guideSafe || prefs.guideCenter;
     if (on) {
@@ -305,7 +295,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
     if (meta && view.run(c)) return;
     switch (c) {
       case "playAll":
-        togglePlayAll();
+        through.toggle();
         break;
       case "guides":
         toggleGuides();
@@ -367,14 +357,8 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   });
 
   const { retry, recheck } = project;
-  const playListRef = useRef(() => {});
-  playListRef.current = () => {
-    const first = order.find((h) => ready(h.item.id));
-    if (!first) return;
-    if (!prefs.playAll) togglePlayAll();
-    if (first.item !== item) return playHit(first);
-    void p?.seek(0).then(() => p.play());
-  };
+  const playListRef = useRef(through.playFromTop);
+  playListRef.current = through.playFromTop;
   const playList = useCallback(() => playListRef.current(), []);
   const shareList = useCallback(() => setDialog("share"), []);
   const progress = item?.id ? project.progress[item.id] : undefined;
@@ -458,6 +442,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           item={item ?? null}
           lists={lists}
           onPick={pick}
+          onNote={openNote}
           onPlayList={playList}
           onShareList={shareList}
         />
@@ -469,7 +454,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           <TopBar
             shot={shot}
             item={item}
-            status={item.id ? statusOf(state, item.id) : "review"}
+            status={shownStatus(state, item.id)}
             mark={item.id ? state.status.get(item.id) : undefined}
             compare={compare?.mode ?? null}
             compareWith={compare?.other ?? null}
@@ -559,7 +544,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
                   </label>
                 </span>
               )}
-              <ViewControls prefs={prefs} setPrefs={(x) => ("playAll" in x ? togglePlayAll() : setPrefs(x))} isStill={meta.kind === "image"} full={view.full} onFull={() => view.setFull(!view.full)} />
+              <ViewControls prefs={prefs} setPrefs={(x) => ("playAll" in x ? through.toggle() : setPrefs(x))} isStill={meta.kind === "image"} full={view.full} onFull={() => view.setFull(!view.full)} />
               </>
             }
           />
@@ -568,6 +553,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
       {prefs.showNotes ? (
         <NotesPanel
           ref={notesRef}
+          item={item?.id ?? null}
           notes={notes}
           earlier={earlier}
           meta={meta}
@@ -580,7 +566,9 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           activeId={activeNote}
           canWrite={!!item?.id && !!meta}
           onSelect={selectNote}
-          onAdd={(t, r) => void saveNote(t, r)}
+          onOpenEarlier={openNote}
+          onHold={() => p?.hold() ?? 0}
+          onAdd={(t, r, at) => void saveNote(t, r, at)}
           onReply={(n, t) => void project.add({ kind: "reply", target: n.id, text: t })}
           onResolve={(n, r) => void project.add({ kind: r ? "resolve" : "reopen", target: n.id })}
           onEdit={(n, t) => void project.add({ kind: "edit", target: n.id, text: t })}
@@ -591,6 +579,11 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           onSaveDrawing={() => void drawing.save()}
           onCancelDrawing={() => (drawing.reset(), drawing.setTool(null))}
           extra={(n) => suite.noteExtra(n, item, shot, p, media.still)}
+          tools={
+            <Menu testId="export" title="Export notes: PDF, frames or CSV" label={<Download />}>
+              {(close) => <ExportMenu backend={backend} project={project} open={lists.open} close={close} flash={flash} />}
+            </Menu>
+          }
         />
       ) : (
         <div />

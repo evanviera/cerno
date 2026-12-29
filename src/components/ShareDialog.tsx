@@ -206,7 +206,7 @@ export function ShareDialog({ backend, project, shares, config, onConfig, item, 
               </button>
             )}
             {list && (
-              <button className={what === "list" ? "is-on" : ""} onClick={() => setWhat("list")}>
+              <button className={what === "list" ? "is-on" : ""} title={list.name} onClick={() => setWhat("list")}>
                 {list.name}
               </button>
             )}

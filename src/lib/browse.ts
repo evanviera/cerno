@@ -1,5 +1,5 @@
 import type { MediaItem, Shot } from "../types";
-import type { Status } from "./events";
+import { openCount, shownStatus, type Note, type ReviewState, type ShownStatus } from "./state.js";
 import { everyFile, folderOf } from "./stacks.js";
 import { latest } from "./shots.js";
 
@@ -8,7 +8,7 @@ import { latest } from "./shots.js";
 
 export interface Filter {
   /** Any of these; none: every status. */
-  status: Status[];
+  status: ShownStatus[];
   /** Its review copy is here, or isn't made yet. */
   copy: "ready" | "waiting" | null;
   notes: "open" | "new" | null;
@@ -24,13 +24,23 @@ export type Order = "folder" | "recent" | "name";
 
 /** What filters ask about a file. */
 export interface Facts {
-  status: (item: MediaItem) => Status;
+  status: (item: MediaItem) => ShownStatus;
   ready: (id: string) => boolean;
   /** Has notes that aren't resolved. */
   open: (item: MediaItem) => boolean;
   /** Has notes you haven't seen. */
   unread: (item: MediaItem) => boolean;
+  /** Its notes, for search. */
+  notes: (item: MediaItem) => Note[];
 }
+
+export const factsOf = (state: ReviewState, ready: Facts["ready"], unread: Facts["unread"]): Facts => ({
+  ready,
+  unread,
+  status: (v) => shownStatus(state, v.id),
+  open: (v) => openCount(state, v.id) > 0,
+  notes: (v) => (v.id && state.notes.get(v.id)) || []
+});
 
 /** One row: a file with its versions folded in, or a file on its own. */
 export interface Row {
@@ -43,14 +53,27 @@ export interface Row {
 const DAY = 86_400_000;
 export const startOfDay = (t: number) => new Date(t).setHours(0, 0, 0, 0);
 
-/** Every word has to be somewhere in the name or the folder, in any order. */
-export function matchesQuery(row: Row, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return true;
-  return row.versions.some((v) => {
-    const text = [row.shot.name, v.label, v.name, v.paths[0], ...(v.copies ?? [])].join("\n").toLowerCase();
-    return words.every((w) => text.includes(w));
-  });
+const wordsOf = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
+const nameText = (row: Row, v: MediaItem) => [row.shot.name, v.label, v.name, v.paths[0], ...(v.copies ?? [])].join("\n").toLowerCase();
+
+/** The note that brings a file up in a search its name doesn't match: the latest version's first. */
+export function foundNote(row: Row, query: string, notes: Facts["notes"]): Note | null {
+  const words = wordsOf(query);
+  if (!words.length || row.versions.some((v) => words.every((w) => nameText(row, v).includes(w)))) return null;
+  for (const v of [...row.versions].reverse()) {
+    const name = nameText(row, v);
+    for (const n of notes(v)) {
+      const said = [n.name, n.text, ...n.replies.map((r) => r.text)].join("\n").toLowerCase();
+      if (words.some((w) => said.includes(w)) && words.every((w) => said.includes(w) || name.includes(w))) return n;
+    }
+  }
+  return null;
+}
+
+/** Every word has to be somewhere in the name, the folder or one of its notes, in any order. */
+export function matchesQuery(row: Row, query: string, notes: Facts["notes"]): boolean {
+  const words = wordsOf(query);
+  return !words.length || row.versions.some((v) => words.every((w) => nameText(row, v).includes(w))) || !!foundNote(row, query, notes);
 }
 
 /** Status, copy, type and date go by the latest version; notes count on any of them. */
@@ -78,7 +101,7 @@ export function rowsOf(shots: Shot[], look: Look, facts: Facts, now = Date.now()
     : everyFile(shots)
         .filter((r) => !r.copy)
         .map(({ shot, item }) => ({ shot, item, versions: [item] }));
-  const rows = all.filter((r) => matchesQuery(r, look.query) && matchesFilter(r, look.filter, facts, now));
+  const rows = all.filter((r) => matchesQuery(r, look.query, facts.notes) && matchesFilter(r, look.filter, facts, now));
   if (look.order === "recent") rows.sort((a, b) => b.item.mtime - a.item.mtime);
   if (look.order === "name") {
     const order = new Intl.Collator(undefined, { numeric: true });
@@ -101,7 +124,7 @@ export function dayLabel(t: number, now = Date.now()): string {
   return d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() !== new Date(now).getFullYear() && { year: "numeric" }) });
 }
 
-export const STATUS_NAMES: Record<Status, string> = { review: "In review", changes: "Needs changes", approved: "Approved" };
+export const STATUS_NAMES: Record<ShownStatus, string> = { none: "No status", review: "In review", changes: "Needs changes", approved: "Approved" };
 
 export interface Chip {
   key: string;

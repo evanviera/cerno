@@ -1,14 +1,14 @@
 import { useState, type DragEvent, type MouseEvent } from "react";
 import type { MediaItem, ProxyProgress, QueuedJob, Shot } from "../types";
-import type { ReviewState } from "../lib/state";
-import { statusOf } from "../lib/state.js";
+import type { Note, ReviewState } from "../lib/state";
+import { shownStatus } from "../lib/state.js";
 import type { Maybe } from "../lib/versions";
 import { dayLabel, folderOfRow, STATUS_NAMES, type Order, type Row } from "../lib/browse.js";
 import { refOf } from "../lib/lists.js";
 import { VersionStack } from "./VersionStack.js";
 import { pointOf } from "./Popover.js";
 import { Chevron } from "./Icons.js";
-import { Breakable, MaybeAsk, PrepBar, prepOf, Thumb } from "./ShotListParts.js";
+import { Breakable, FoundNote, MaybeAsk, PrepBar, prepOf, Thumb } from "./ShotListParts.js";
 import type { ListActions } from "./useLists";
 
 // "All files": one row a file, with its other versions folded in under it (or
@@ -16,6 +16,9 @@ import type { ListActions } from "./useLists";
 
 interface Props {
   rows: Row[];
+  /** The note a row was found by, if it wasn't by its name. */
+  found: (row: Row) => Note | null;
+  onNote: (n: Note) => void;
   shots: Shot[];
   order: Order;
   group: boolean;
@@ -47,7 +50,7 @@ function typeOf(item: MediaItem): string {
   return item.kind === "sequence" ? `${ext} sequence` : ext;
 }
 
-export function ShotRows({ rows, shots, order, group, state, progress, queue, downloads, maybe, onSame, onDifferent, onTakeOut, onVersions, ready, poster, unread, mentioned, current, item, onPick, act, onCarry }: Props) {
+export function ShotRows({ rows, found, onNote, shots, order, group, state, progress, queue, downloads, maybe, onSame, onDifferent, onTakeOut, onVersions, ready, poster, unread, mentioned, current, item, onPick, act, onCarry }: Props) {
   const busy = Object.values(progress).some((p) => p.state === "making");
   /** Stacks opened or closed by hand; otherwise the current shot's is open. */
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -95,7 +98,7 @@ export function ShotRows({ rows, shots, order, group, state, progress, queue, do
     const key = group ? s.key : refOf(top);
     if (isFolded) return title ? <div key={key}>{title}</div> : null;
 
-    const status = statusOf(state, top.id);
+    const status = shownStatus(state, top.id);
     const got = downloads[top.paths[0]];
     const prep = got !== undefined ? { text: `Downloading ${Math.round(got * 100)}%`, pct: got } : prepOf(top, progress[top.id], ready(top.id), queue, busy);
     const stacked = group && versions.length > 1;
@@ -105,6 +108,7 @@ export function ShotRows({ rows, shots, order, group, state, progress, queue, do
     const dropping = !!drag && drag.from !== s.key && drag.over === s.key;
     const from = group && drag && drag.from !== s.key ? shots.find((x) => x.key === drag.from) : undefined;
     const others = s.versions.length;
+    const by = found(row);
     const isOn = group ? current === s.key : top === item;
     // Drag a file onto another one to stack them.
     const drops = {
@@ -182,12 +186,13 @@ export function ShotRows({ rows, shots, order, group, state, progress, queue, do
             </button>
           )}
         </div>
+        {by && <FoundNote n={by} label={versions.length > 1 ? versions.find((v) => v.id === by.media)?.label : undefined} onOpen={onNote} />}
         {isOpen && (
           <VersionStack
             shot={s}
             versions={versions}
             current={current === s.key ? item : null}
-            statusOf={(v) => statusOf(state, v.id)}
+            statusOf={(v) => shownStatus(state, v.id)}
             statusLabel={STATUS_NAMES}
             unread={unread}
             onPick={(v) => onPick(s, v, document.body)}

@@ -59,7 +59,7 @@ Why GOP 12 and not all-intra for the main proxy: all-intra 1080p needs 3–5× t
 - **Frame** fills the window. Nothing overlaps it while playing.
 - **Timeline** below: a thin bar with the playhead (blue), small ticks where notes are, a loop range, frame number and timecode, and the version's filmstrip on hover.
 - **Notes panel** on the right, slim and collapsible: notes in frame order, each with a tiny frame thumbnail, author, open or resolved. Clicking one jumps to its frame and shows its drawing.
-- **Files** on the left, one list: what's a version of what is always in plain sight. A shot with several versions is a stack, and the one you're on is open: every file in it by its own name, newest first, with its folder, status and a **Take out** button. Drag a shot onto another to stack them; both can be undone. When Cerno isn't sure, it asks right under the file. There is no second view to pick: the filter button next to search narrows the list (status, ready to watch, notes, type, when it changed), sorts it, and can give every version its own row (personal). Folders fold away. Rows have a poster, latest version, status dot (grey in review, green approved, amber needs changes), and an unread dot for new notes since you last looked.
+- **Files** on the left, one list: what's a version of what is always in plain sight. A shot with several versions is a stack, and the one you're on is open: every file in it by its own name, newest first, with its folder, status and a **Take out** button. Drag a shot onto another to stack them; both can be undone. When Cerno isn't sure, it asks right under the file. Search covers names, folders and what notes say; a note it finds is listed under its file, one click away. There is no second view to pick: the filter button next to search narrows the list (status, ready to watch, notes, type, when it changed), sorts it, and can give every version its own row (personal). Folders fold away. Rows have a poster, latest version, status dot (an outline until someone sets a status, grey in review, green approved, amber needs changes), and an unread dot for new notes since you last looked.
 - **Top bar:** shot name, version switcher (v001, v002…), the open file's own name, compare, share, session.
 
 ### Playback keys
@@ -75,12 +75,13 @@ Space play/pause, J/K/L shuttle (tap L twice for 2×), ←/→ one frame, Shift+
 ### Versions and compare
 - Versions are worked out from names, folders and running times (`docs/format.md`, "Shots and versions"), and anyone can correct them. A new version simply appears at the top.
 - Compare: **wipe** (drag the split), **side by side**, **onion skin** (opacity slider), and **difference**. Versions with different frame counts align at frame 1, with an offset you can nudge.
-- Notes from earlier versions can be shown faded on the new one, so you can check each was addressed.
+- A note goes on the frame where you started writing or drawing it: clicking into the note pauses, and moving the playhead before you save doesn't take the note along (Move to this frame does).
+- Notes still open on earlier versions show faded on the new one and count as open. Clicking one goes to the same moment in the version on screen, to see whether it was dealt with; from there it can be answered, resolved, or seen on the version it was left on.
 
 ### Status and approval
-- Each version has a status: In review, Needs changes, Approved. Approving is one click (green check) and everyone sees who approved and when.
+- Each version has a status: In review, Needs changes, Approved, or none until someone sets one, so a folder of dailies doesn't look like a pile of approvals. Approving is one click (green check) and everyone sees who approved and when.
 - **Review lists**: a saved, ordered set of files for a meeting or a client send, shared with the team. They sit right under All files; opening one shows exactly what's in it, in the order it's watched. Rename with the pencil or a double-click; add with Add files… (a whole folder at once, too), by dragging onto the list's name, by right-click or with A; drag to reorder, × to take out, all with Undo. A list keeps the version that was put in and says when a newer one is out. Files that aren't ready can be downloaded and prepared from the list. Play all, sessions, exports and client links follow the open list and its order.
-- Export notes as a PDF (frame thumbnail with drawing, text, timecode) or CSV for editors.
+- Export notes as a PDF (frame thumbnail with drawing, text, timecode) or CSV for editors (a range has both its timecodes), from the button at the top of the notes. If a picture can't be read, it says so.
 
 ## 5. Live sessions
 

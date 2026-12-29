@@ -245,7 +245,11 @@ kbd {
 
 .seg.is-wide button {
   flex: 1;
+  min-width: 0;
   height: 28px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chip {

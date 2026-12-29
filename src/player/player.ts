@@ -400,6 +400,12 @@ export class Player {
     this.raf = requestAnimationFrame(this.tick);
   }
 
+  /** Pause, and say which frame it stops on: the picture may take a moment to get there. */
+  hold(): number {
+    this.pause();
+    return this.target;
+  }
+
   pause() {
     if (!this.state.playing) return;
     cancelAnimationFrame(this.raf);
@@ -551,7 +557,12 @@ export class Player {
 
   /** Decoded full-size frame as a bitmap (exports, Locus, Limn cards). */
   async exactFrame(frame: number): Promise<ImageBitmap | null> {
-    return this.full.frame(this.clamp(frame));
+    // A seek meanwhile drops work that hasn't started, so ask again.
+    for (let tries = 0; tries < 3 && !this.dead; tries += 1) {
+      const bmp = await this.full.frame(this.clamp(frame));
+      if (bmp) return bmp;
+    }
+    return null;
   }
 
   destroy() {

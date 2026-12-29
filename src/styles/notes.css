@@ -23,12 +23,30 @@
 }
 
 .panel-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--ui-text-faint);
   font-size: var(--ui-text-sm);
 }
 
 .panel-head .seg {
+  flex: none;
   margin-left: auto;
+}
+
+.panel-head .menu-wrap > .btn {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+  color: var(--ui-text-muted);
+  background: none;
+  border-color: transparent;
+}
+
+.panel-head .menu-wrap > .btn:hover {
+  color: var(--ui-text-strong);
 }
 
 .notes-list {
@@ -61,6 +79,11 @@
   opacity: 0.7;
 }
 
+.note.is-faded:hover,
+.note.is-faded.is-active {
+  opacity: 1;
+}
+
 .note-head {
   display: flex;
   gap: var(--ui-space-3);
@@ -88,7 +111,23 @@
   border-radius: var(--ui-radius-sm);
 }
 
+.note-frame {
+  flex: none;
+}
+
+.note-frame-n {
+  margin-left: var(--ui-space-2);
+  color: var(--ui-text-faint);
+}
+
+.note-head .note-who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .note-drawn {
+  flex: none;
   width: 10px;
   height: 2px;
   background: var(--ui-text-muted);
@@ -96,6 +135,7 @@
 }
 
 .note-when {
+  flex: none;
   margin-left: auto;
   color: var(--ui-text-faint);
   font-size: var(--ui-text-xs);
@@ -208,6 +248,7 @@
   font-size: var(--ui-text-xs);
 }
 
+.composer-meta .link,
 .composer-strokes .link {
   font-size: inherit;
 }

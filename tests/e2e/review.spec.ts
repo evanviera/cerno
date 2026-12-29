@@ -94,7 +94,7 @@ test("a note with a drawing stays on its frame", async ({ page }) => {
   await page.getByTestId("note-input").press("Enter");
   const note = page.getByTestId("note").first();
   await expect(note).toContainText("Lift the shadows here");
-  await expect(note.locator(".note-frame")).toHaveText("11");
+  await expect(note.locator(".note-frame")).toHaveText("01:00:10:1011");
   await expect(note.locator(".note-drawn")).toBeVisible();
   // It's in the folder, so it's still there after a reload.
   await page.reload();

@@ -91,12 +91,10 @@ test("compare with another shot, and play the list through", async ({ page }) =>
 
   await page.getByTestId("compare").click();
   await page.getByRole("button", { name: /Stop comparing/ }).click();
-  await page.getByTestId("play-all").click();
-  await page.keyboard.press("End");
-  await page.keyboard.press("Home");
   await page.keyboard.press("End");
   for (let i = 0; i < 6; i += 1) await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("Space");
+  // One click plays from here, and on into the next file.
+  await page.getByTestId("play-all").click();
   await expect(page.getByTestId("shot-title")).toContainText("sh020_light", { timeout: 10_000 });
 });
 
@@ -140,7 +138,7 @@ test("one click saves a PDF summary, and the drawn frames as a ZIP", async ({ pa
   await page.getByTestId("note-input").press("Enter");
   await expect(page.getByTestId("note")).toHaveCount(1);
   const save = async (id: string) => {
-    await page.getByTestId("more").click();
+    await page.getByTestId("export").click();
     const [dl] = await Promise.all([page.waitForEvent("download"), page.getByTestId(id).click()]);
     const path = await dl.path();
     const { readFileSync } = await import("node:fs");

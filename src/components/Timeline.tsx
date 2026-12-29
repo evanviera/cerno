@@ -124,7 +124,7 @@ export function Timeline({ meta, frame, loop, ticks, strip, buffered = [], other
             key={t.id}
             className={`tick ${t.resolved ? "is-resolved" : ""} ${t.client ? "is-client" : ""}`}
             style={{ left: pct(t.frame), width: t.frameEnd ? `max(3px, calc(${pct(t.frameEnd)} - ${pct(t.frame)}))` : undefined }}
-            title={`Note at frame ${t.frame + 1}`}
+            title={`Note at ${timecodeAt(t.frame, meta.fps, meta.timecode)}, frame ${t.frame + 1}`}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => onTick?.(t.id)}
           />
@@ -136,7 +136,9 @@ export function Timeline({ meta, frame, loop, ticks, strip, buffered = [], other
         {hover !== null && (
           <div className="timeline-hover" style={{ left: pct(hover) }}>
             {tile !== null && <div className="timeline-thumb" style={{ backgroundImage: `url(${strip})`, backgroundPosition: `${(tile / 19) * 100}% 0` }} />}
-            <span>{hover + 1}</span>
+            <span className="timeline-at" data-testid="hover-at">
+              {timecodeAt(hover, meta.fps, meta.timecode)} <i>{hover + 1}</i>
+            </span>
           </div>
         )}
       </div>

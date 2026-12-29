@@ -1,13 +1,13 @@
 import { useState } from "react";
 import type { MediaItem, ProxyProgress, QueuedJob } from "../types";
-import type { ReviewState } from "../lib/state";
-import { statusOf } from "../lib/state.js";
+import type { Note, ReviewState } from "../lib/state";
+import { shownStatus } from "../lib/state.js";
 import { nameOfRef, type Hit, type ListEntry } from "../lib/lists.js";
 import { sizeLabel } from "../lib/reviewable.js";
-import { STATUS_NAMES } from "../lib/browse.js";
+import { STATUS_NAMES, type Row } from "../lib/browse.js";
 import { Cross } from "./Icons.js";
 import { pointOf } from "./Popover.js";
-import { Breakable, PrepBar, prepOf, Thumb } from "./ShotListParts.js";
+import { Breakable, FoundNote, PrepBar, prepOf, Thumb } from "./ShotListParts.js";
 import type { Lists, OpenList } from "./useLists";
 
 // An open review list: exactly what's in it, in its order. Rows are dragged
@@ -31,6 +31,9 @@ interface Props {
   /** Search and filters. */
   matches: (hit: Hit) => boolean;
   filtering: boolean;
+  /** The note a file was found by, if it wasn't by its name. */
+  found: (row: Row) => Note | null;
+  onNote: (n: Note) => void;
   onPick: (hit: Hit) => void;
   onPlay: () => void;
   onShare: () => void;
@@ -41,7 +44,7 @@ interface Props {
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 function Summary({ entries, state }: { entries: ListEntry[]; state: ReviewState }) {
-  const of = (s: "approved" | "changes") => entries.filter((e) => e.hit && statusOf(state, e.hit.item.id) === s).length;
+  const of = (s: "approved" | "changes") => entries.filter((e) => e.hit && shownStatus(state, e.hit.item.id) === s).length;
   const facts = [plural(entries.length, "file"), of("approved") && `${of("approved")} approved`, of("changes") && `${of("changes")} ${of("changes") === 1 ? "needs" : "need"} changes`].filter(Boolean);
   return <div className="list-facts">{facts.join(" · ")}</div>;
 }
@@ -71,7 +74,7 @@ function GetReady({ open, lists, ready }: Pick<Props, "open" | "lists" | "ready"
   );
 }
 
-export function ListPane({ open, lists, state, progress, queue, downloads, reading, ready, poster, unread, item, matches, filtering, onPick, onPlay, onShare, onCarry }: Props) {
+export function ListPane({ open, lists, state, progress, queue, downloads, reading, ready, poster, unread, item, matches, filtering, found, onNote, onPick, onPlay, onShare, onCarry }: Props) {
   const { act } = lists;
   const { entries, list } = open;
   /** The row being dragged, and the gap it's over (0: before the first). */
@@ -115,9 +118,10 @@ export function ListPane({ open, lists, state, progress, queue, downloads, readi
       {shown.map(({ entry, at }) => {
         const { hit, ref, newer, leftOut } = entry;
         const v = hit?.item;
-        const status = v ? statusOf(state, v.id) : "review";
+        const status = v ? shownStatus(state, v.id) : "none";
         const got = v ? downloads[v.paths[0]] : undefined;
         const prep = v ? (got !== undefined ? { text: `Downloading ${Math.round(got * 100)}%`, pct: got } : prepOf(v, progress[v.id], ready(v.id), queue, busy)) : null;
+        const by = hit && found({ shot: hit.shot, item: hit.item, versions: [hit.item] });
         const mark = drag?.to === at ? "is-before" : drag?.to === at + 1 && at === entries.length - 1 ? "is-after" : "";
         return (
           <div
@@ -174,6 +178,7 @@ export function ListPane({ open, lists, state, progress, queue, downloads, readi
                 {prep?.pct !== undefined && <PrepBar pct={prep.pct} />}
               </span>
             </button>
+            {by && <FoundNote n={by} onOpen={onNote} />}
             {newer && (
               <button className="link list-newer" data-testid="use-newer" title={`Put ${newer.name} in the list instead of ${v?.label}`} onClick={() => act.useNewer(ref, newer)}>
                 {newer.label} is out. Use it

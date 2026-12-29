@@ -1,6 +1,6 @@
 import { useState, type MouseEvent } from "react";
 import type { MediaItem, Shot } from "../types";
-import type { Status } from "../lib/events";
+import type { ShownStatus } from "../lib/state";
 import { folderOf, shortNames } from "../lib/stacks.js";
 
 // A shot opened in the list: the files that are its versions, newest first,
@@ -14,8 +14,8 @@ interface Props {
   /** Oldest first. */
   versions: MediaItem[];
   current: MediaItem | null;
-  statusOf: (item: MediaItem) => Status;
-  statusLabel: Record<Status, string>;
+  statusOf: (item: MediaItem) => ShownStatus;
+  statusLabel: Record<ShownStatus, string>;
   unread: (item: MediaItem) => boolean;
   onPick: (item: MediaItem) => void;
   /** Right-click. */
@@ -37,7 +37,7 @@ export function VersionStack({ shot, versions, current, statusOf, statusLabel, u
       {shown.map(({ item, name, newest }) => {
         const folder = folderOf(item.paths[0]);
         const copies = item.copies?.length ?? 0;
-        const status = item.id ? statusOf(item) : "review";
+        const status = item.id ? statusOf(item) : "none";
         const where = [folder !== shot.dir ? folder || "Top of the folder" : "", copies ? `${copies} more ${copies === 1 ? "copy" : "copies"}` : ""].filter(Boolean).join(" · ");
         return (
           <div key={item.id || item.paths[0]} className={`stack-row ${item === current ? "is-on" : ""}`} data-testid="stack-row">

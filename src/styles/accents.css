@@ -36,6 +36,12 @@
   background: var(--ui-text-faint);
 }
 
+/* Nobody has set one yet: only an outline. */
+.dot.status-none {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--ui-text-faint);
+}
+
 .dot.is-unread {
   background: var(--ui-accent);
 }

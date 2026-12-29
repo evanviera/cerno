@@ -23,6 +23,7 @@ import { useView } from "../components/useView.js";
 import { PEN_COLORS, PEN_WIDTHS } from "../lib/prefs.js";
 import { browserSecret } from "./useShareLink.js";
 import { saveCopy } from "./download.js";
+import { touchOnly, useSmall } from "./useSmall.js";
 
 /** Commands the client viewer has no use for. */
 const APP_ONLY: Command[] = ["playAll", "addToList", "guides", "fullScreen", "toggleList", "toggleNotes"];
@@ -104,6 +105,7 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
   const notesRef = useRef<NotesPanelHandle>(null);
   const jRate = useRef(1);
   useKeymap();
+  const small = useSmall();
 
   const shot = shots.find((s) => s.key === shotKey) ?? shots[0] ?? null;
   const item = shot ? shot.versions.find((v) => v.id === mediaId) ?? shot.versions[shot.versions.length - 1] : null;
@@ -202,10 +204,10 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
     remove: async (n) => !!(await send({ kind: "delete", target: n.id })),
     flash
   });
-  const saveNote = async (text: string, range: boolean) => {
+  const saveNote = async (text: string, range: boolean, at: number) => {
     if (!item) return;
     const loop = pstate?.loop;
-    const e = await send({ kind: "note", media: item.id, frame: range && loop ? loop.in : frame, frameEnd: range && loop ? loop.out : undefined, text, drawing: drawing.strokes.length ? drawing.strokes : undefined });
+    const e = await send({ kind: "note", media: item.id, frame: range && loop ? loop.in : at, frameEnd: range && loop ? loop.out : undefined, text, drawing: drawing.strokes.length ? drawing.strokes : undefined });
     if (!e) return;
     drawing.reset();
     drawing.setTool(null);
@@ -286,8 +288,8 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
   });
 
   return (
-    <div className="project is-client" style={{ gridTemplateColumns: `${shots.length > 1 ? "248px" : "0"} 1fr 320px` }}>
-      {shots.length > 1 ? (
+    <div className={`project is-client ${shots.length > 1 ? "has-list" : ""}`} style={{ ["--shape" as string]: meta ? `${meta.width} / ${meta.height}` : "16 / 9" }}>
+      {shots.length > 1 && (
         <nav className="shot-list" data-testid="shot-list">
           <header className="side-head">
             <span className="side-title" title={manifest.title}>
@@ -300,8 +302,6 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
             ))}
           </div>
         </nav>
-      ) : (
-        <div />
       )}
       <main className="main">
         <div className="client-bar">
@@ -364,6 +364,7 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
             hold={0}
             ghosts={0}
             strip={null}
+            pad={small ? 0 : undefined}
             zoom={view.zoom}
             onZoom={view.setZoom}
             guides={NO_GUIDES}
@@ -407,6 +408,7 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
       </main>
       <NotesPanel
         ref={notesRef}
+        item={item?.id ?? null}
         notes={notes}
         earlier={[]}
         meta={meta}
@@ -416,8 +418,10 @@ export function ClientReview({ link, service, name, linkKey }: { link: ShareLink
         pendingStrokes={drawing.strokes.length}
         activeId={activeNote}
         canWrite={!!item && !!meta}
+        keys={!touchOnly()}
         onSelect={selectNote}
-        onAdd={(t, r) => void saveNote(t, r)}
+        onHold={() => p?.hold() ?? 0}
+        onAdd={(t, r, at) => void saveNote(t, r, at)}
         onReply={(n, t) => void send({ kind: "reply", target: n.id, text: t })}
         onEdit={(n, t) => void send({ kind: "edit", target: n.id, text: t })}
         onDelete={(n) => void send({ kind: "delete", target: n.id })}
