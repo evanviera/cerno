@@ -183,6 +183,34 @@
   font-size: var(--ui-text-xs);
 }
 
+/* The note a file was found by, right under it. */
+.found-note {
+  display: flex;
+  gap: var(--ui-space-4);
+  width: calc(100% - 18px);
+  margin: 0 0 var(--ui-space-3) 14px;
+  padding: var(--ui-space-2) var(--ui-space-4);
+  color: var(--ui-text);
+  font-size: var(--ui-text-xs);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-left: 1px solid var(--ui-border);
+  cursor: pointer;
+}
+
+.found-note:hover {
+  background: var(--ui-surface-hover);
+}
+
+.found-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* "A version of sh080_anim?", right under the file it's about. */
 .maybe-ask {
   display: flex;

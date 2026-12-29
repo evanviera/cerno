@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import type { MediaItem, Shot } from "../types";
-import { openCount, statusOf, type ReviewList, type ReviewState } from "../lib/state.js";
-import { folderOfRow, NO_FILTER, rowsOf, type Filter, type Row } from "../lib/browse.js";
+import type { ReviewList, ReviewState } from "../lib/state";
+import { factsOf, folderOfRow, NO_FILTER, rowsOf, type Filter, type Row } from "../lib/browse.js";
 import { refOf } from "../lib/lists.js";
 import { everyFile } from "../lib/stacks.js";
 import { Dialog } from "./Dialog.js";
@@ -33,7 +33,7 @@ export function AddFiles({ list, shots, state, ready, poster, has, onAdd, onClos
   /** The last row clicked: Shift-click ticks everything up to it. */
   const last = useRef<string | null>(null);
   const folders = useMemo(() => {
-    const facts = { ready, status: (v: MediaItem) => statusOf(state, v.id), open: (v: MediaItem) => openCount(state, v.id) > 0, unread: NEVER };
+    const facts = factsOf(state, ready, NEVER);
     const out = new Map<string, Row[]>();
     for (const r of rowsOf(shots, { query, filter, group, order: "folder" }, facts)) {
       const dir = folderOfRow(r, group);

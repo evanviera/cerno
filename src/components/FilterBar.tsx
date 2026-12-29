@@ -49,8 +49,8 @@ export function FilterBar({ query, onQuery, filter, onFilter, order, onOrder, gr
       <div className="search-row">
         <input
           type="search"
-          placeholder="Search names and folders"
-          aria-label="Search names and folders"
+          placeholder="Search files and notes"
+          aria-label="Search names, folders and notes"
           data-testid="search"
           autoFocus={autoFocus}
           value={query}
@@ -94,7 +94,7 @@ export function FilterBar({ query, onQuery, filter, onFilter, order, onOrder, gr
         <Popover at={at} label="Filter" className="filter-panel" testId="filter-panel" onClose={() => setAt(null)}>
           <Options
             label="Status"
-            options={STATUSES.map((s) => [s, STATUS_NAMES[s]])}
+            options={(["none", ...STATUSES] as const).map((s) => [s, STATUS_NAMES[s]])}
             on={(s) => filter.status.includes(s)}
             onPick={(s) => onFilter({ ...filter, status: filter.status.includes(s) ? filter.status.filter((x) => x !== s) : [...filter.status, s] })}
           />

@@ -46,6 +46,8 @@ export class FrameSource {
   private pending = new Map<number, (f: VideoFrame | null) => void>();
   private maxFrames: number;
   private closed = false;
+  /** Frames someone is waiting for, wherever the viewer is: never evicted before they're handed over. */
+  private wanted = new Map<number, number>();
   /** The frame the viewer is on; eviction keeps frames near it. */
   focus = 0;
 
@@ -145,8 +147,15 @@ export class FrameSource {
     p = Math.max(0, Math.min(this.count - 1, Math.round(p)));
     const hit = this.cache.get(p);
     if (hit) return hit;
-    await this.ensureGop(this.gopOfFrame[p], urgent);
-    return this.cache.get(p) ?? null;
+    this.wanted.set(p, (this.wanted.get(p) ?? 0) + 1);
+    try {
+      await this.ensureGop(this.gopOfFrame[p], urgent);
+      return this.cache.get(p) ?? null;
+    } finally {
+      const left = this.wanted.get(p)! - 1;
+      if (left) this.wanted.set(p, left);
+      else this.wanted.delete(p);
+    }
   }
 
   /** Decode ahead (or behind, for reverse play) without waiting. */
@@ -269,7 +278,7 @@ export class FrameSource {
 
   private evict() {
     if (this.cache.size <= this.maxFrames) return;
-    const far = [...this.cache.keys()].sort((a, b) => Math.abs(b - this.focus) - Math.abs(a - this.focus));
+    const far = [...this.cache.keys()].filter((p) => !this.wanted.has(p)).sort((a, b) => Math.abs(b - this.focus) - Math.abs(a - this.focus));
     for (const p of far.slice(0, this.cache.size - this.maxFrames)) {
       this.cache.get(p)?.close();
       this.cache.delete(p);

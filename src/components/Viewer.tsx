@@ -44,6 +44,8 @@ interface Props {
   /** Faint drawings from nearby frames while drawing: how many each side (0 for none). */
   ghosts: number;
   strip: string | null;
+  /** Room around the picture. */
+  pad?: number;
   compare: CompareState | null;
   live?: { layers: Layer[]; dots: Dot[]; others: { key: string; frame: number; color: string }[] };
   onStroke: (s: Stroke) => void;
@@ -189,7 +191,7 @@ export function Viewer(props: Props) {
 
   let stage;
   if (!compare) {
-    stage = <FrameView media={media} poster={props.poster} pad={16} zoom={zoom} onRect={setRect} className="is-main" children={overlay} />;
+    stage = <FrameView media={media} poster={props.poster} pad={props.pad ?? 16} zoom={zoom} onRect={setRect} className="is-main" children={overlay} />;
   } else if (compare.mode === "side") {
     stage = (
       <div className="compare-side">
@@ -207,10 +209,10 @@ export function Viewer(props: Props) {
     const split = compare.split;
     stage = (
       <div className="compare-stack">
-        <FrameView media={compare.media} pad={16} zoom={zoom} className="is-under" />
+        <FrameView media={compare.media} pad={props.pad ?? 16} zoom={zoom} className="is-under" />
         <FrameView
           media={media}
-          pad={16}
+          pad={props.pad ?? 16}
           zoom={zoom}
           className="is-main"
           onRect={setRect}

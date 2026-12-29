@@ -58,6 +58,19 @@ export function timecodeAt(index: number, fps: [number, number], start?: string,
   return framesToTimecode(base + index, fps, dropFrame ?? (start ? start.includes(";") : isDropFrameRate(fps)));
 }
 
+/** "01:00:10:12–12:04": a range, its end without the part it shares with the start (whole pairs, seconds and frames always). */
+export function timecodeRange(from: number, to: number, fps: [number, number], start?: string): string {
+  const a = timecodeAt(from, fps, start);
+  const b = timecodeAt(to, fps, start);
+  const cut = a.slice(0, 6) === b.slice(0, 6) ? 6 : a.slice(0, 3) === b.slice(0, 3) ? 3 : 0;
+  return `${a}–${b.slice(cut)}`;
+}
+
+/** The same moment in a version with another frame rate. */
+export function sameMoment(frame: number, from: [number, number], to: [number, number]): number {
+  return Math.round((frame / fpsValue(from)) * fpsValue(to));
+}
+
 /** "1:04" style duration for lists. */
 export function shortDuration(frames: number, fps: [number, number]): string {
   const secs = frames / fpsValue(fps);

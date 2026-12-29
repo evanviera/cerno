@@ -1,6 +1,6 @@
 import type { ReviewState } from "./state";
 import type { ExportRow } from "./exportNotes";
-import { statusOf } from "./state.js";
+import { shownStatus } from "./state.js";
 import { timecodeAt } from "./timecode.js";
 import { PdfDoc, pdfText, textWidth, wrap, type PdfImage, type PdfPage } from "./pdf.js";
 
@@ -12,8 +12,8 @@ const M = 40;
 const IMG_W = 260;
 const GAP = 16;
 const FOOT = 28;
-const STATUS = { review: "In review", changes: "Needs changes", approved: "Approved" } as const;
-const STATUS_RGB: Record<keyof typeof STATUS, [number, number, number]> = { review: [0.6, 0.6, 0.6], changes: [0.54, 0.33, 0.07], approved: [0.15, 0.44, 0.33] };
+const STATUS = { none: "No status", review: "In review", changes: "Needs changes", approved: "Approved" } as const;
+const STATUS_RGB: Record<keyof typeof STATUS, [number, number, number]> = { none: [0.8, 0.8, 0.8], review: [0.6, 0.6, 0.6], changes: [0.54, 0.33, 0.07], approved: [0.15, 0.44, 0.33] };
 const INK = 0.08;
 const MUTED = 0.42;
 const RULE = 0.88;
@@ -73,7 +73,7 @@ export function summaryPdf(title: string, rows: ExportRow[], state: ReviewState,
   c.y += 14;
   for (const { shot, item, notes: ns } of rows) {
     c.need(16);
-    const s = statusOf(state, item.id);
+    const s = shownStatus(state, item.id);
     c.page.text(pdfText(shot.name), cols[0], c.y, 10, "regular", INK);
     c.page.text(pdfText(item.label), cols[1], c.y, 10, "regular", INK);
     c.page.dot(cols[2] + 3, c.y - 3.5, 3, STATUS_RGB[s]);
@@ -89,7 +89,7 @@ export function summaryPdf(title: string, rows: ExportRow[], state: ReviewState,
     // A version starts on the page it fits on (its heading and first note together).
     c.y += 30;
     c.need(32 + 160);
-    const s = statusOf(state, item.id);
+    const s = shownStatus(state, item.id);
     const mark = state.status.get(item.id);
     c.page.text(pdfText(`${shot.name} ${item.label}`), M, c.y + 14, 15, "bold", INK);
     const headW = textWidth(pdfText(`${shot.name} ${item.label}`), "bold", 15);

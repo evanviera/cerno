@@ -3,7 +3,7 @@ import { changeList, entriesOf, finder, mergeList, moveTo, refOf, refsOf, sendOr
 import { newSecret, signEvent, type EventBody } from "../../src/lib/events";
 import { reduce, type ReviewList } from "../../src/lib/state";
 import { buildShots } from "../../src/lib/shots";
-import { chipsOf, dayLabel, NO_FILTER, rowsOf, type Facts, type Look } from "../../src/lib/browse";
+import { chipsOf, dayLabel, factsOf, foundNote, NO_FILTER, rowsOf, type Facts, type Look } from "../../src/lib/browse";
 import type { FileEntry, MediaMeta } from "../../src/types";
 
 const file = (path: string, mtime = 1000, local = true): FileEntry => ({ path, size: 10, mtime, local });
@@ -88,7 +88,7 @@ describe("two people changing one list", () => {
 });
 
 describe("finding files", () => {
-  const facts: Facts = { ready: (id) => id === "t1", status: (v) => (v.id === "k1" ? "approved" : "review"), open: (v) => v.id === "t1", unread: () => false };
+  const facts: Facts = { ready: (id) => id === "t1", status: (v) => (v.id === "k1" ? "approved" : "review"), open: (v) => v.id === "t1", unread: () => false, notes: () => [] };
   const look: Look = { query: "", filter: NO_FILTER, order: "folder", group: true };
   const names = (l: Partial<Look>, now = 5000) => rowsOf(shots, { ...look, ...l }, facts, now).map((r) => r.item.name);
 
@@ -101,6 +101,30 @@ describe("finding files", () => {
     expect(names({ query: "trailer 01-09/" })).toEqual(["trailer_v1.mp4"]);
     expect(names({ query: "V1 rough" })).toEqual(["Lamplight_Roughcut_v2.mp4"]);
     expect(names({ query: "cut nothing" })).toEqual([]);
+  });
+
+  it("search finds what notes say, on any version, and says which note", () => {
+    const state = reduce([
+      ev({ kind: "note", media: "t1", frame: 40, text: "Boom shadow top left", drawing: [] }),
+      ev({ kind: "note", media: "k1", frame: 0, text: "Warmer", drawing: [] }, gabe)
+    ]);
+    const facts = factsOf(state, () => true, () => false);
+    const rows = (query: string) => rowsOf(shots, { ...look, query }, facts, 5000);
+    expect(rows("boom").map((r) => r.item.name)).toEqual(["trailer_v1.mp4"]);
+    expect(rows("trailer shadow").map((r) => r.item.name)).toEqual(["trailer_v1.mp4"]);
+    expect(rows("key shadow")).toEqual([]);
+    expect(foundNote(rows("boom")[0], "boom", facts.notes)?.frame).toBe(40);
+    // Found by its name: no note to point at.
+    expect(foundNote(rows("trailer")[0], "trailer", facts.notes)).toBeNull();
+  });
+
+  it("a file nobody has set a status on has none", () => {
+    const state = reduce([ev({ kind: "status", media: "t1", status: "review" })]);
+    const facts = factsOf(state, () => true, () => false);
+    const status = (s: "none" | "review") => rowsOf(shots, { ...look, filter: { ...NO_FILTER, status: [s] } }, facts, 5000).map((r) => r.item.name);
+    expect(status("review")).toEqual(["trailer_v1.mp4"]);
+    expect(status("none")).not.toContain("trailer_v1.mp4");
+    expect(status("none").length).toBe(2);
   });
 
   it("filters by status, copy, notes, type and date", () => {

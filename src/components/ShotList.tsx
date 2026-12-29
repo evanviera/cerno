@@ -1,10 +1,11 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LeftOut, MediaItem, ProxyProgress, QueuedJob, Shot } from "../types";
-import { openCount, statusOf, type ReviewState } from "../lib/state.js";
+import type { Note, ReviewState } from "../lib/state";
 import type { Maybe } from "../lib/versions";
 import type { Prefs } from "../lib/prefs";
-import { chipsOf, matchesFilter, matchesQuery, NO_FILTER, rowsOf, STATUS_NAMES, type Facts, type Filter, type Order } from "../lib/browse.js";
+import { chipsOf, factsOf, foundNote, matchesFilter, matchesQuery, NO_FILTER, rowsOf, STATUS_NAMES, type Filter, type Order } from "../lib/browse.js";
 import type { Hit } from "../lib/lists";
+import type { Row } from "../lib/browse";
 import { everyFile } from "../lib/stacks.js";
 import { FilterBar } from "./FilterBar.js";
 import { ListPane } from "./ListPane.js";
@@ -48,6 +49,8 @@ interface Props {
   item: MediaItem | null;
   lists: Lists;
   onPick: (shot: Shot, item?: MediaItem) => void;
+  /** Go to a note the search found. */
+  onNote: (n: Note) => void;
   /** Play the open list through, from its first file. */
   onPlayList: () => void;
   onShareList: () => void;
@@ -63,17 +66,19 @@ export const ShotList = memo(function ShotList(props: Props) {
   /** Files being dragged, for a list to take. */
   const [carrying, setCarrying] = useState<MediaItem[] | null>(null);
   const files = useMemo(() => everyFile(shots).filter((r) => !r.copy).length, [shots]);
-  const facts = useMemo((): Facts => ({ ready, unread, status: (v) => statusOf(state, v.id), open: (v) => openCount(state, v.id) > 0 }), [ready, unread, state]);
+  const facts = useMemo(() => factsOf(state, ready, unread), [ready, unread, state]);
   const filtering = !!query.trim() || chipsOf(filter).length > 0;
   const { open } = lists;
   const rows = useMemo(() => (open ? [] : rowsOf(shots, { query, filter, order, group }, facts)), [open, shots, query, filter, order, group, facts]);
   const matches = useCallback(
     ({ shot, item: v }: Hit) => {
       const row = { shot, item: v, versions: [v] };
-      return matchesQuery(row, query) && matchesFilter(row, filter, facts);
+      return matchesQuery(row, query, facts.notes) && matchesFilter(row, filter, facts);
     },
     [query, filter, facts]
   );
+  /** The note a row is found by, when it isn't by its name. */
+  const found = (row: Row) => foundNote(row, query, facts.notes);
 
   // Picking a shot closes the last one's stack: the row you clicked stays where it was.
   const scroller = useRef<HTMLDivElement>(null);
@@ -110,6 +115,7 @@ export const ShotList = memo(function ShotList(props: Props) {
             open={open}
             reading={loading || checking > 0}
             matches={matches}
+            found={found}
             filtering={filtering}
             onPick={(h) => onPick(h.shot, h.item)}
             onPlay={onPlayList}
@@ -140,6 +146,7 @@ export const ShotList = memo(function ShotList(props: Props) {
             <ShotRows
               {...props}
               rows={rows}
+              found={found}
               act={lists.act}
               onPick={(s, v, row) => {
                 held.current = { row, top: row.getBoundingClientRect().top };

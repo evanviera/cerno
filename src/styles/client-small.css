@@ -1,0 +1,253 @@
+/* The client page on tablets and phones. Wide: list | picture | notes. */
+.project.is-client {
+  grid-template-columns: 1fr 320px;
+}
+
+.project.is-client.has-list {
+  grid-template-columns: 248px 1fr 320px;
+}
+
+/* A tablet on its side: the list becomes a strip under the picture. */
+@media (max-width: 1200px) {
+  .project.is-client,
+  .project.is-client.has-list {
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+
+  .is-client .main {
+    grid-area: 1 / 1 / 2 / 2;
+  }
+
+  .is-client .notes-panel {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+
+  .is-client .shot-list {
+    grid-area: 2 / 1 / 3 / 2;
+    border-top: 1px solid var(--ui-border-soft);
+    border-right: 0;
+  }
+
+  .is-client .side-head {
+    display: none;
+  }
+
+  .is-client .shots {
+    display: flex;
+    flex: none;
+    gap: var(--ui-space-2);
+    padding: var(--ui-space-3) var(--ui-space-4);
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .is-client .shot {
+    flex: none;
+    width: auto;
+    max-width: 260px;
+  }
+
+  .is-client .shot.is-on {
+    box-shadow: inset 0 2px 0 var(--ui-accent);
+  }
+}
+
+/* Upright, or a phone either way: one column that scrolls, with the picture
+   and the timeline staying at the top while you read and write notes. */
+@media (max-width: 760px), (max-width: 1100px) and (orientation: portrait), (max-height: 500px) {
+  .project.is-client,
+  .project.is-client.has-list {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .is-client .main {
+    display: contents;
+  }
+
+  .is-client .viewer,
+  .is-client .stage-empty {
+    order: 1;
+  }
+
+  .is-client .transport {
+    order: 2;
+  }
+
+  .is-client .shot-list {
+    order: 4;
+  }
+
+  .is-client .notes-panel {
+    order: 5;
+  }
+
+  .is-client .main > *,
+  .is-client .shot-list,
+  .is-client .notes-panel {
+    flex: none;
+  }
+
+  .is-client .viewer {
+    position: sticky;
+    top: 0;
+    z-index: 7;
+  }
+
+  /* The picture's own shape, across the whole screen, and never so tall that the timeline is out of sight. */
+  .is-client .stage {
+    flex: none;
+    width: 100%;
+    aspect-ratio: var(--shape);
+    max-height: min(60vh, calc(100vh - 72px));
+  }
+
+  @supports (height: 1svh) {
+    .is-client .stage {
+      max-height: min(60svh, calc(100svh - 72px));
+    }
+  }
+
+  .is-client .stage-empty {
+    min-height: 200px;
+  }
+
+  /* The transport scrolls away under the picture, so its menu opens downward. */
+  .is-client .transport .menu-up > .menu {
+    top: calc(100% + 4px);
+    bottom: auto;
+  }
+
+  .is-client .transport-group.tools {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 44px;
+  }
+
+  .is-client .notes-panel {
+    overflow: visible;
+    border-top: 1px solid var(--ui-border-soft);
+    border-left: 0;
+  }
+
+  /* Writing comes right under the picture, not after every note. */
+  .is-client .composer {
+    order: 1;
+    border-top: 0;
+    border-bottom: 1px solid var(--ui-border-soft);
+  }
+
+  .is-client .notes-list {
+    order: 2;
+    flex: none;
+    overflow: visible;
+  }
+}
+
+@media (max-width: 760px), (max-height: 500px) {
+  .is-client .client-bar {
+    flex-wrap: wrap;
+    gap: 0 var(--ui-space-5);
+    padding: var(--ui-space-3) var(--ui-space-6);
+  }
+
+  /* On a phone the picture comes first; its name, versions and buttons go under the controls. */
+  .is-client .top-bar {
+    position: relative;
+    order: 3;
+    border-top: 1px solid var(--ui-border-soft);
+  }
+
+  .is-client .top-actions {
+    width: 100%;
+  }
+
+  .is-client .top-actions .btn {
+    flex: 1 0 auto;
+    justify-content: center;
+  }
+
+  /* Menus stay on the screen wherever their button is. */
+  .is-client .top-actions .menu-wrap {
+    position: static;
+    display: flex;
+    flex: 1 0 auto;
+  }
+
+  .is-client .top-actions .menu {
+    top: auto;
+    right: var(--ui-space-5);
+    left: var(--ui-space-5);
+    margin-top: 40px;
+  }
+}
+
+/* A phone on its side: as much picture as fits with the timeline under it. */
+@media (max-height: 500px) {
+  .is-client .stage {
+    max-height: calc(100vh - 80px);
+  }
+
+  @supports (height: 1svh) {
+    .is-client .stage {
+      max-height: calc(100svh - 80px);
+    }
+  }
+}
+
+/* Fingers: bigger buttons, nothing that waits for a pointer to hover, and
+   fields big enough that iOS doesn't zoom into them. */
+@media (pointer: coarse) {
+  .is-client .btn,
+  .is-client .version,
+  .is-client .seg button {
+    min-height: 36px;
+  }
+
+  .is-client .icon-btn {
+    min-width: 38px;
+    height: 40px;
+  }
+
+  .is-client .menu-item {
+    height: 40px;
+  }
+
+  .is-client .top-title,
+  .is-client .top-names {
+    height: 36px;
+  }
+
+  .is-client .note-actions {
+    gap: var(--ui-space-6);
+    opacity: 1;
+  }
+
+  .is-client .note-actions .link {
+    padding: var(--ui-space-3) 0;
+    font-size: var(--ui-text-sm);
+  }
+
+  .is-client textarea,
+  .is-client input,
+  .is-client select,
+  .client-card .field {
+    font-size: 16px !important;
+  }
+
+  .is-client .hint,
+  .is-client kbd {
+    display: none;
+  }
+
+  .is-client .composer-row {
+    justify-content: flex-end;
+  }
+
+  .is-client .panel-head {
+    height: 52px;
+  }
+}

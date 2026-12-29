@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { PdfDoc, pdfText, wrap } from "../../src/lib/pdf.js";
+import { notesCsv, type ExportRow } from "../../src/lib/exportNotes.js";
+import { reduce } from "../../src/lib/state.js";
+import { newSecret, signEvent } from "../../src/lib/events.js";
 import { crc32, safeName, zip } from "../../src/lib/zip.js";
 
 const latin1 = (b: Uint8Array) => Array.from(b, (c) => String.fromCharCode(c)).join("");
@@ -33,6 +36,19 @@ describe("PDF summary writer", () => {
     expect(lines.length).toBeGreaterThan(2);
     expect(lines.join(" ")).toBe("the arm pops here, can we ease into the hold over four frames");
     expect(wrap("x".repeat(80), "regular", 11, 100).length).toBeGreaterThan(1);
+  });
+});
+
+describe("notes CSV", () => {
+  it("gives a range both its timecodes", () => {
+    const me = newSecret();
+    const state = reduce([signEvent({ kind: "note", media: "a", frame: 24, frameEnd: 47, text: "Trim, please", drawing: [] }, me, "Evan", 1), signEvent({ kind: "note", media: "a", frame: 60, text: "Here", drawing: [] }, me, "Evan", 2)]);
+    const item = { id: "a", label: "v01" };
+    const rows = [{ shot: { name: "Cut" }, item, meta: { fps: [24, 1], timecode: "01:00:00:00" }, notes: state.notes.get("a") }] as unknown as ExportRow[];
+    const [head, first, second] = notesCsv(rows, state).split("\n");
+    expect(head).toContain("Timecode,End timecode");
+    expect(first).toBe('Cut,v01,,25-48,01:00:01:00,01:00:01:23,Evan,"Trim, please",,no,no');
+    expect(second).toContain("61,01:00:02:12,,Evan,Here");
   });
 });
 

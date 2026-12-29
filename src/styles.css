@@ -5,9 +5,11 @@
 @import "./styles/versions.css";
 @import "./styles/lists.css";
 @import "./styles/viewer.css";
+@import "./styles/timeline.css";
 @import "./styles/notes.css";
 @import "./styles/dialogs.css";
 @import "./styles/folders.css";
 @import "./styles/links.css";
 @import "./styles/client.css";
+@import "./styles/client-small.css";
 @import "./styles/accents.css";

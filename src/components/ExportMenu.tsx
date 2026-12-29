@@ -20,7 +20,7 @@ async function framesFor<T>(
   maxWidth: number,
   make: (c: HTMLCanvasElement, n: Note, row: ExportRow) => Promise<T>,
   progress: (done: number, all: number) => void
-): Promise<Map<string, T>> {
+): Promise<{ frames: Map<string, T>; missing: number }> {
   const out = new Map<string, T>();
   const all = rows.reduce((k, r) => k + (r.meta ? r.notes.length : 0), 0);
   let done = 0;
@@ -40,18 +40,24 @@ async function framesFor<T>(
       const review = await backend.mediaSource(project.root, row.item.id, "review.mp4");
       if (!review) continue;
       const player = await Player.load({ review, fps: row.meta.fps }, { maxFrames: 24 });
-      for (const n of [...row.notes].sort((a, b) => a.frame - b.frame)) {
-        const bmp = await player.exactFrame(n.frame);
-        if (bmp) out.set(n.id, await make(frameCanvas(bmp, n.drawing, maxWidth), n, row));
-        progress(++done, all);
+      try {
+        for (const n of [...row.notes].sort((a, b) => a.frame - b.frame)) {
+          const bmp = await player.exactFrame(n.frame);
+          if (bmp) out.set(n.id, await make(frameCanvas(bmp, n.drawing, maxWidth), n, row));
+          progress(++done, all);
+        }
+      } finally {
+        player.destroy();
       }
-      player.destroy();
     } catch {
-      // a version we can't decode here just goes without pictures
+      // a version we can't decode here goes without pictures, and `missing` says how many
     }
   }
-  return out;
+  return { frames: out, missing: rows.reduce((k, r) => k + r.notes.length, 0) - out.size };
 }
+
+/** Never quietly: what the file is missing. */
+const without = (missing: number) => (missing ? `, without ${missing} ${missing === 1 ? "picture" : "pictures"} that couldn't be read here` : "");
 
 export function ExportMenu({ backend, project, open, close, flash }: { backend: Backend; project: Project; open: OpenList | null; close: () => void; flash: (t: string) => void }) {
   const go = async (format: "csv" | "pdf" | "frames") => {
@@ -70,14 +76,14 @@ export function ExportMenu({ backend, project, open, close, flash }: { backend: 
     }
     if (format === "pdf") {
       flash("Gathering frames…");
-      const frames = await framesFor<PdfImage>(backend, project, rows, 720, async (c) => ({ jpeg: await canvasBytes(c, "image/jpeg", 0.86), width: c.width, height: c.height }), progress);
+      const { frames, missing } = await framesFor<PdfImage>(backend, project, rows, 720, async (c) => ({ jpeg: await canvasBytes(c, "image/jpeg", 0.86), width: c.width, height: c.height }), progress);
       const pdf = summaryPdf(`${name} review`, rows, project.state, frames);
-      if (await backend.saveAs(`${safeName(name)} review.pdf`, pdf)) flash("Summary saved");
+      if (await backend.saveAs(`${safeName(name)} review.pdf`, pdf)) flash(`Summary saved${without(missing)}`);
       return;
     }
     flash("Gathering frames…");
     const used = new Set<string>();
-    const files = await framesFor(
+    const { frames: files, missing } = await framesFor(
       backend,
       project,
       rows,
@@ -95,7 +101,7 @@ export function ExportMenu({ backend, project, open, close, flash }: { backend: 
       return;
     }
     const csv = { name: "notes.csv", bytes: new TextEncoder().encode(notesCsv(rows, project.state)) };
-    if (await backend.saveAs(`${safeName(name)} frames.zip`, zip([...files.values(), csv]))) flash(`Saved ${files.size} ${files.size === 1 ? "frame" : "frames"}`);
+    if (await backend.saveAs(`${safeName(name)} frames.zip`, zip([...files.values(), csv]))) flash(`Saved ${files.size} ${files.size === 1 ? "frame" : "frames"}${without(missing)}`);
   };
   return (
     <>

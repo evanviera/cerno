@@ -232,6 +232,13 @@ export function statusOf(state: ReviewState, media: string): Status {
   return state.status.get(media)?.value ?? "review";
 }
 
+/** What the team sees: nobody has set a status yet, or one of the three. */
+export type ShownStatus = Status | "none";
+
+export function shownStatus(state: ReviewState, media: string): ShownStatus {
+  return state.status.get(media)?.value ?? "none";
+}
+
 export function openCount(state: ReviewState, media: string): number {
   return (state.notes.get(media) ?? []).filter((n) => !n.resolved).length;
 }

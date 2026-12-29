@@ -12,3 +12,4 @@ export const Filters = () => <Icon d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3" />;
 export const Plus = () => <Icon d="M8 3.5v9M3.5 8h9" />;
 export const Cross = () => <Icon d="M4.5 4.5l7 7M11.5 4.5l-7 7" />;
 export const Chevron = () => <Icon d="M4.5 6.5L8 10l3.5-3.5" />;
+export const Download = () => <Icon d="M8 2.5v7M5 6.8l3 3 3-3M3 13h10" />;

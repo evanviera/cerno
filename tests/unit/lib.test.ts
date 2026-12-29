@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FileEntry } from "../../src/types";
 import { buildShots, groupFiles } from "../../src/lib/shots.js";
-import { framesToTimecode, parseTimecode, timecodeAt } from "../../src/lib/timecode.js";
+import { framesToTimecode, parseTimecode, sameMoment, timecodeAt, timecodeRange } from "../../src/lib/timecode.js";
 import { newSecret, publicKey, signEvent, verifyEvent, type CernoEvent } from "../../src/lib/events.js";
 import { reduce, statusOf } from "../../src/lib/state.js";
 import { CHUNK, contentKey, liveRoom, newKey, openFile, openStream, openText, sealedSize, sealFile, sealStream, sealText, shareId } from "../../src/lib/seal.js";
@@ -25,6 +25,14 @@ describe("shots", () => {
 });
 
 describe("timecode", () => {
+  it("shortens the end of a range to what changes, never below seconds and frames", () => {
+    expect(timecodeRange(252, 292, [24, 1], "01:00:00:00")).toBe("01:00:10:12–12:04");
+    expect(timecodeRange(1430, 1450, [24, 1], "01:00:00:00")).toBe("01:00:59:14–01:00:10");
+  });
+  it("finds the same moment at another frame rate", () => {
+    expect(sameMoment(48, [24, 1], [25, 1])).toBe(50);
+    expect(sameMoment(48, [24, 1], [24, 1])).toBe(48);
+  });
   it("counts non-drop and drop-frame", () => {
     expect(framesToTimecode(24 * 3600, [24, 1])).toBe("01:00:00:00");
     expect(framesToTimecode(1800, [30000, 1001])).toBe("00:01:00;02");

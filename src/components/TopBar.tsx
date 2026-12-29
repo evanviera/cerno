@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { MediaItem, Shot } from "../types";
 import type { Status } from "../lib/events";
-import type { StatusMark } from "../lib/state";
+import type { ShownStatus, StatusMark } from "../lib/state";
 import type { CompareMode } from "./Viewer";
 import { STATUS_LABEL } from "./ShotList.js";
 import { ShotName } from "./ShotListParts.js";
 import { hint } from "../lib/keymap.js";
 
-export function Menu({ label, children, className, testId }: { label: ReactNode; children: (close: () => void) => ReactNode; className?: string; testId?: string }) {
+export function Menu({ label, children, className, testId, title }: { label: ReactNode; /** For a label that's only an icon. */ title?: string; children: (close: () => void) => ReactNode; className?: string; testId?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -18,7 +18,7 @@ export function Menu({ label, children, className, testId }: { label: ReactNode;
   }, [open]);
   return (
     <div className={`menu-wrap ${className ?? ""}`} ref={ref}>
-      <button className={`btn ${open ? "is-on" : ""}`} data-testid={testId} onClick={() => setOpen((v) => !v)}>
+      <button className={`btn ${open ? "is-on" : ""}`} data-testid={testId} title={title} aria-label={title} onClick={() => setOpen((v) => !v)}>
         {label}
       </button>
       {open && <div className="menu">{children(() => setOpen(false))}</div>}
@@ -29,7 +29,7 @@ export function Menu({ label, children, className, testId }: { label: ReactNode;
 interface Props {
   shot: Shot;
   item: MediaItem;
-  status: Status;
+  status: ShownStatus;
   mark: StatusMark | undefined;
   compare: CompareMode | null;
   compareWith: string | null;
@@ -58,7 +58,14 @@ export function TopBar({ shot, item, status, mark, compare, compareWith, onVersi
   const fallback = others[others.length - 1]?.id ?? elsewhere[0]?.item.id;
   const tabs = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    tabs.current?.querySelector(".version.is-on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // Only the versions scroll: scrollIntoView would move a phone's whole page too.
+    const box = tabs.current;
+    const on = box?.querySelector<HTMLElement>(".version.is-on");
+    if (!box || !on) return;
+    const b = box.getBoundingClientRect();
+    const v = on.getBoundingClientRect();
+    if (v.left < b.left) box.scrollLeft -= b.left - v.left;
+    else if (v.right > b.right) box.scrollLeft += v.right - b.right;
   }, [item]);
   return (
     <header className="top-bar">

@@ -421,11 +421,14 @@ body.is-resizing * {
 
 .top-bar {
   display: flex;
-  gap: var(--ui-space-5);
+  gap: var(--ui-space-2) var(--ui-space-5);
   align-items: center;
   justify-content: space-between;
-  height: 44px;
-  padding: 0 var(--ui-space-5) 0 var(--ui-space-6);
+  /* A narrow window: the buttons go on a row of their own, so the name and the versions stay. */
+  flex-wrap: wrap;
+  flex: none;
+  min-height: 44px;
+  padding: 6px var(--ui-space-5) 6px var(--ui-space-6);
   background: var(--ui-surface-1);
   border-bottom: 1px solid var(--ui-border-soft);
   -webkit-app-region: drag;
@@ -441,7 +444,7 @@ body.is-resizing * {
    versions need the room. */
 .top-title {
   display: flex;
-  flex: 1 1 0;
+  flex: 1 1 220px;
   flex-wrap: wrap;
   gap: 0 var(--ui-space-5);
   height: 28px;
@@ -513,9 +516,20 @@ body.is-resizing * {
 
 .top-actions {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
   gap: var(--ui-space-3);
   align-items: center;
+}
+
+@media (max-width: 1020px) {
+  .top-actions {
+    gap: var(--ui-space-2);
+  }
+
+  .top-actions .btn {
+    padding: 0 var(--ui-space-4);
+  }
 }
 
 .first-run {
