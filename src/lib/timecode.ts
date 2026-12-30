@@ -16,16 +16,17 @@ export function isDropFrameRate(fps: [number, number]): boolean {
   return Math.abs(v - 29.97) < 0.01 || Math.abs(v - 59.94) < 0.01;
 }
 
-export function parseTimecode(tc: string, fps: [number, number]): number | null {
+/** `drop`: count it as drop-frame. Written with a semicolon it is; with colons a 29.97 file can be either, and is non-drop unless you say. */
+export function parseTimecode(tc: string, fps: [number, number], drop = tc.includes(";")): number | null {
   const m = /^(\d{1,2}):(\d{2}):(\d{2})[:;.](\d{2})$/.exec(tc.trim());
   if (!m) return null;
   const [h, mi, s, f] = m.slice(1).map(Number);
   const n = nominal(fps);
   let total = ((h * 60 + mi) * 60 + s) * n + f;
-  if (tc.includes(";") || isDropFrameRate(fps)) {
-    const drop = n === 60 ? 4 : 2;
+  if (drop && isDropFrameRate(fps)) {
+    const skipped = n === 60 ? 4 : 2;
     const minutes = h * 60 + mi;
-    total -= drop * (minutes - Math.floor(minutes / 10));
+    total -= skipped * (minutes - Math.floor(minutes / 10));
   }
   return total;
 }

@@ -11,6 +11,7 @@ import { Player } from "../player/player.js";
 
 // Notes out of Cerno: a CSV for editors, a one-click PDF summary with each
 // note's frame, and a ZIP of the frames with their drawings for artists.
+// Markers for an editing app have their own dialog (MarkersDialog.tsx).
 
 /** Each note's frame with its drawing, made into whatever `make` returns. Loads each version once. */
 async function framesFor<T>(
@@ -59,7 +60,7 @@ async function framesFor<T>(
 /** Never quietly: what the file is missing. */
 const without = (missing: number) => (missing ? `, without ${missing} ${missing === 1 ? "picture" : "pictures"} that couldn't be read here` : "");
 
-export function ExportMenu({ backend, project, open, close, flash }: { backend: Backend; project: Project; open: OpenList | null; close: () => void; flash: (t: string) => void }) {
+export function ExportMenu({ backend, project, open, close, flash, onMarkers }: { backend: Backend; project: Project; open: OpenList | null; close: () => void; flash: (t: string) => void; onMarkers: () => void }) {
   const go = async (format: "csv" | "pdf" | "frames") => {
     close();
     const only = open?.entries.flatMap((e) => (e.hit?.item.id ? [e.hit.item.id] : []));
@@ -114,6 +115,9 @@ export function ExportMenu({ backend, project, open, close, flash }: { backend: 
       </button>
       <button className="menu-item" data-testid="export-csv" onClick={() => void go("csv")}>
         Export notes as CSV
+      </button>
+      <button className="menu-item" data-testid="export-markers" onClick={() => (onMarkers(), close())}>
+        Markers for Avid, Premiere or Resolve…
       </button>
     </>
   );

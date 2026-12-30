@@ -172,3 +172,51 @@ test("a client reviews on a phone and on an upright tablet", async ({ page, brow
   const line = (await side.getByTestId("timeline").boundingBox())!;
   expect(line.y + line.height).toBeLessThanOrEqual(390);
 });
+
+test("notes go to an editing app as markers", async ({ page }) => {
+  await openDemo(page);
+  await pickShot(page, "sh010_anim");
+  for (const text of ["Hold — a beat longer", "Résumé on the desk"]) {
+    for (let i = 0; i < 5; i += 1) await page.keyboard.press("ArrowRight");
+    await page.getByTestId("note-input").fill(text);
+    await page.getByTestId("note-input").press("Enter");
+    await blur(page);
+  }
+  await page.getByTestId("resolve").first().click();
+  await page.getByTestId("export").click();
+  await page.getByTestId("export-markers").click();
+  await expect(page.getByTestId("markers-count")).toHaveText("1 open note");
+  await page.getByTestId("markers-resolved").check();
+  await expect(page.getByTestId("markers-count")).toHaveText("2 notes");
+
+  const save = async (id: string) => {
+    await page.getByTestId(`editor-${id}`).click();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${id}.png` });
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.getByTestId("save-markers").click()]);
+    if (process.env.SHOTS) await dl.saveAs(`${process.env.SHOTS}/${dl.suggestedFilename()}`);
+    return { name: dl.suggestedFilename(), text: readFileSync(await dl.path(), "utf8") };
+  };
+  await page.getByTestId("markers-start").fill("nonsense");
+  await expect(page.getByTestId("save-markers")).toBeDisabled();
+  await page.getByTestId("markers-start").fill("10:00:00:00");
+  const avid = await save("avid");
+  expect(avid.name).toMatch(/^sh010_anim v\d+ markers\.txt$/);
+  expect(avid.text).toBe("Evan\t10:00:00:05\tV1\tgreen\tHold - a beat longer (resolved)\t1\nEvan\t10:00:00:10\tV1\tred\tResume on the desk\t1\n");
+  expect((await save("resolve")).text).toContain("|C:ResolveColorBlue |M:Evan: Resume on the desk |D:1");
+  const xml = (await save("premiere")).text;
+  expect(xml).toContain("<name>Evan</name><comment>Résumé on the desk</comment><in>10</in><out>-1</out>");
+  // Several cuts come as a ZIP, a file for each.
+  await page.keyboard.press("Escape");
+  await pickShot(page, "sh020_light");
+  await page.getByTestId("note-input").fill("Too dark");
+  await page.getByTestId("note-input").press("Enter");
+  await blur(page);
+  await page.getByTestId("export").click();
+  await page.getByTestId("export-markers").click();
+  await page.getByTestId("markers-all").click();
+  await expect(page.getByTestId("markers-count")).toHaveText("2 open notes on 2 files, saved as a ZIP");
+  const all = await save("avid");
+  expect(all.name).toMatch(/ Avid markers\.zip$/);
+  expect(all.text).toMatch(/sh010_anim v\d+ markers\.txt[^]*sh020_light v\d+ markers\.txt/);
+  expect(await page.evaluate((x) => new DOMParser().parseFromString(x, "text/xml").querySelector("parsererror")?.textContent ?? "", xml)).toBe("");
+});
