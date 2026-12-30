@@ -41,6 +41,7 @@ import { useShares } from "./useShares.js";
 import { useSuite, SuitePicker } from "./SuiteActions.js";
 import { MoreMenu } from "./MoreMenu.js";
 import { ExportMenu } from "./ExportMenu.js";
+import { MarkersDialog } from "./MarkersDialog.js";
 import { Download } from "./Icons.js";
 import { useNoteJump } from "./useNoteJump.js";
 import { usePlayThrough } from "./usePlayThrough.js";
@@ -73,7 +74,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
   const [activeNote, setActiveNote] = useState<string | null>(null);
   const [compare, setCompare] = useState<{ mode: CompareMode; other: string; split: number; opacity: number; offset: number } | null>(null);
   const [pstate, setPstate] = useState<PlayerState | null>(null);
-  const [dialog, setDialog] = useState<null | "share" | "links">(null);
+  const [dialog, setDialog] = useState<null | "share" | "links" | "markers">(null);
   const [toast, setToast] = useState<string | null>(null);
   const [liveLink, setLiveLink] = useState<ShareInfo | null>(null);
   const notesRef = useRef<NotesPanelHandle>(null);
@@ -492,6 +493,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
                   flash={flash}
                   onEditVersions={() => versionFixes.edit(shot)}
                   onSendFiles={sending.open}
+                  onMarkers={() => setDialog("markers")}
                   onOpenFolder={onOpenFolder}
                   onKeys={onKeys}
                   onSettings={onSettings}
@@ -580,8 +582,8 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           onCancelDrawing={() => (drawing.reset(), drawing.setTool(null))}
           extra={(n) => suite.noteExtra(n, item, shot, p, media.still)}
           tools={
-            <Menu testId="export" title="Export notes: PDF, frames or CSV" label={<Download />}>
-              {(close) => <ExportMenu backend={backend} project={project} open={lists.open} close={close} flash={flash} />}
+            <Menu testId="export" title="Export notes: PDF, frames, CSV or markers" label={<Download />}>
+              {(close) => <ExportMenu backend={backend} project={project} open={lists.open} close={close} flash={flash} onMarkers={() => setDialog("markers")} />}
             </Menu>
           }
         />
@@ -607,6 +609,7 @@ export function ProjectScreen({ backend, root, secret, config, prefs, setPrefs, 
           onPost={backend.native ? suite.postShare : undefined}
         />
       )}
+      {dialog === "markers" && item && shot && <MarkersDialog backend={backend} project={project} shot={shot} item={item} open={open} prefs={prefs} setPrefs={setPrefs} onClose={() => setDialog(null)} flash={flash} />}
       {dialog === "links" && (
         <ClientLinks
           project={project}

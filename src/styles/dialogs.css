@@ -160,6 +160,26 @@
   margin-top: var(--ui-space-6);
 }
 
+/* What the button is about to do, beside it. */
+.dialog-actions-note {
+  flex: 1;
+  align-self: center;
+  margin: 0;
+}
+
+/* Notes as markers: how to bring the file into the editing app. */
+.marker-steps ol {
+  margin: 0;
+  padding-left: var(--ui-space-7);
+  color: var(--ui-text-muted);
+  font-size: var(--ui-text-sm);
+  line-height: 1.5;
+}
+
+.marker-steps li + li {
+  margin-top: var(--ui-space-2);
+}
+
 .link-row {
   display: flex;
   gap: var(--ui-space-4);

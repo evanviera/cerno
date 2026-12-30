@@ -1,6 +1,7 @@
 // Personal settings: stay on this computer (localStorage), never in the folder.
 
 import type { Order } from "./browse";
+import type { Editor } from "./markers";
 
 export type Theme = "dark" | "graphite" | "storm" | "ash" | "fog" | "light";
 export const THEMES: { id: Theme; name: string }[] = [
@@ -48,6 +49,8 @@ export interface Prefs {
   waveform: boolean;
   /** A system notification when a note @mentions you. */
   notifyMentions: boolean;
+  /** The editing app notes were last saved for as markers. */
+  editor: Editor;
 }
 
 const DEFAULTS: Prefs = {
@@ -73,7 +76,8 @@ const DEFAULTS: Prefs = {
   guideCenter: false,
   playAll: false,
   waveform: true,
-  notifyMentions: true
+  notifyMentions: true,
+  editor: "avid"
 };
 
 /** Panel widths: default, narrowest, widest. */

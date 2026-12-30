@@ -27,12 +27,13 @@ interface Props {
   flash: (t: string) => void;
   onEditVersions: () => void;
   onSendFiles: () => void;
+  onMarkers: () => void;
   onOpenFolder: () => void;
   onKeys: () => void;
   onSettings: () => void;
 }
 
-export function MoreMenu({ backend, root, project, item, shot, lists, frame, notes, activeNote, player, still, suite, flash, onEditVersions, onSendFiles, onOpenFolder, onKeys, onSettings }: Props) {
+export function MoreMenu({ backend, root, project, item, shot, lists, frame, notes, activeNote, player, still, suite, flash, onEditVersions, onSendFiles, onMarkers, onOpenFolder, onKeys, onSettings }: Props) {
   const { all, act } = lists;
   return (
     <Menu label="⋯" testId="more">
@@ -60,7 +61,7 @@ export function MoreMenu({ backend, root, project, item, shot, lists, frame, not
             Edit versions…
           </button>
           <div className="menu-sep" />
-          <ExportMenu backend={backend} project={project} open={lists.open} close={close} flash={flash} />
+          <ExportMenu backend={backend} project={project} open={lists.open} close={close} flash={flash} onMarkers={onMarkers} />
           <SuiteActions suite={suite} item={item} shot={shot} frame={frame} notes={notes} activeNote={activeNote} player={player} still={still} close={close} flash={flash} />
           {backend.native && (
             <button className="menu-item" onClick={() => (void backend.openOriginal(root, item.paths[0]), close())}>

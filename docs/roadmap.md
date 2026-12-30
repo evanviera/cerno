@@ -189,10 +189,15 @@ Evan, Dec 29: review Cerno as a user, on a TV or film production, then correct w
 
 Found in the same review, not started:
 
-- [ ] Notes as markers for Avid, Premiere and Resolve
 - [ ] Notes that follow a recut
 - [ ] One page of every open note in an episode, with who does what
 - [ ] Watermarks on client links
+
+## 0.9 Notes on the editor's timeline
+
+- [x] Notes as markers for Avid (text), Premiere (Final Cut 7 XML) and Resolve (EDL), with import steps for each: one file for a cut, a ZIP for several
+- [x] A 29.97 non-drop file's own timecode is counted as non-drop (it showed 3.6 seconds early at one hour)
+- [ ] Tried in the real Avid, Premiere and Resolve
 
 ## Later
 
